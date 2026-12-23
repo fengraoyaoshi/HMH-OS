@@ -46,7 +46,7 @@
 1. 使用首页的 `make run` 命令。在 QEMU 串口终端按 Enter 进入调试 shell。
 2. 等图标停止移动，再等待 5 秒。记录开机日志中的 `backend`、`render`、分辨率及色深。
 3. 执行以下只读命令。分别在空闲、打开时钟、关闭时钟后采样。若内核不提供 smaps_rollup，仍可记录 meminfo。
-   
+
 ```sh
 uname -r
 grep -E '^(MemTotal|MemAvailable|Shmem|Slab|SwapTotal):' /proc/meminfo
