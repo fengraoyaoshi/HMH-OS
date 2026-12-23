@@ -1,82 +1,111 @@
 # HMH OS
 
-**一个面向 x86-64 老电脑的轻量 Linux 桌面实验。** 用 C 直接绘制窗口、图标和文字，通过 DRM/KMS 或 framebuffer 显示画面。首个公开版本提供桌面源码、无窗口预览工具和可在 QEMU 中启动的最小系统。
+**A small Linux desktop for older x86-64 PCs, drawn in C.** The CPU paints the wallpaper, glass panels, text and window transitions. Linux puts the pixels on screen through DRM/KMS or the framebuffer. The desktop runs without X11 or a Wayland compositor.
 
-[![Desktop preview](https://github.com/fengraoyaoshi/HMH-OS/actions/workflows/preview.yml/badge.svg)](https://github.com/fengraoyaoshi/HMH-OS/actions/workflows/preview.yml) · [MITNC-1.0](LICENSE) · [第三方组件](THIRD_PARTY.md)
+[![Desktop preview](https://github.com/fengraoyaoshi/HMH-OS/actions/workflows/preview.yml/badge.svg)](https://github.com/fengraoyaoshi/HMH-OS/actions/workflows/preview.yml) · [Try it](#try-it-on-linux) · [Architecture](docs/architecture-en.md) · [Memory measurements](docs/measurements.md) · [MITNC-1.0](LICENSE) · [中文概要](#中文概要)
 
-**[English guide](docs/architecture-en.md)** · **[渲染与启动详解](docs/architecture.md)** · **[内存测量与硬件验证](docs/measurements.md)** · [参与测试](CONTRIBUTING.md)
+![HMH OS running in QEMU at 1024 by 768, with a two-row app grid, a large clock and a floating Dock](docs/qemu.png)
 
-A tiny Linux desktop in C for older x86-64 PCs. Render it headlessly with `make check`, or boot it in an offline QEMU guest. No X server or Wayland compositor required.
+How much of a desktop can you build with a pixel buffer, a Linux input loop and a handful of C callbacks? HMH OS explores that question on hardware where every full-screen copy matters. At 1280 × 800, one extra 32-bit image costs 4,096,000 bytes. Restoring just the four rounded corners of a window takes 3,600 bytes.
 
-![HMH OS 公开版在 QEMU 中启动后的桌面](docs/qemu.png)
+The **public preview** gives you two ways to explore the same renderer. Generate images on a Linux host to experiment with the code, or boot an isolated QEMU guest to test input, display modes and the desktop itself.
 
-## 从哪开始
+## Try it on Linux
 
-| 你想做什么 | 入口 |
-| --- | --- |
-| 先看效果 | [时钟](docs/clock.png) · [开发版玻璃电源菜单](docs/desktop.png) |
-| 在 Linux 上跑起来 | [生成两张桌面快照](#在-linux-上预览) · [启动虚拟机](#从源码启动) |
-| 看懂每一帧 | [一次点击的完整路径](docs/architecture.md) · [输入和显示驱动](gui/main_linux.c) |
-| 检查「不到 40 MB」的口径 | [开发版实测原始数值与复测方法](docs/measurements.md) |
-| 有老电脑或不同的显示设备 | [提交硬件测试记录](https://github.com/fengraoyaoshi/HMH-OS/issues/new?template=hardware.md) |
-
-## 三个值得看的地方
-
-- [窗口和绘制](gui/gui.c) 实现圆角、文字混合和窗口合成。窗口只保留四角需要恢复的像素。
-- [动画](gui/motion.inc) 用时间和速度计算 Dock 放大、窗口展开与收回。过渡结束后释放整屏缓存。
-- [显示与输入](gui/main_linux.c) 负责 Linux 显示后端、键盘和鼠标。对照 [主机预览入口](gui/main_host.c) 可以在不启动虚拟机的情况下调试布局。
-
-![时钟应用](docs/clock.png)
-
-## 在 Linux 上预览
+On an x86-64 Debian or Ubuntu host, install the build tools and render two frames. This path needs no VM, display server or administrator privileges after package installation.
 
 ```sh
+sudo apt install git build-essential python3 libjpeg-dev
 git clone https://github.com/fengraoyaoshi/HMH-OS.git
 cd HMH-OS
-```
-
-需要 x86-64 Linux、C 编译器、GNU Make、Python 3 和 libjpeg 开发包。Debian 或 Ubuntu 可执行下列命令。
-
-```sh
-sudo apt install build-essential python3 libjpeg-dev
 make check
 ```
 
-检查会分别渲染桌面和时钟，验证图像大小、像素变化和两帧的差异。结果位于 `build/home.ppm` 和 `build/clock.ppm`。也可以单独预览日历。
+Look for `Desktop and clock render checks passed`. Open `build/home.ppm` and `build/clock.ppm` in a PPM viewer. The test checks the image headers, payload sizes and pixel variation, then verifies that the two frames differ. It runs on every push and pull request.
+
+To render a different app or language, reuse the same executable.
 
 ```sh
-./build/gui-host --app calendar --lang zh --w 1024 --h 768 --out build --snap calendar
+./build/gui-host --app calendar --lang en --w 1024 --h 768 --out build --snap calendar
+./build/gui-host --app none --lang zh --w 1280 --h 800 --out build --snap desktop-zh
 ```
 
-## 从源码启动
+The host harness writes snapshots and exits. For an interactive desktop, use the guest below.
 
-建议在一次性 Alpine Linux 3.22 x86-64 虚拟机中构建。需要静态 libjpeg、静态 BusyBox、cpio、gzip 和 QEMU。另备一个支持 initramfs、VESA framebuffer、evdev 和串口的 x86-64 Linux 内核。开发时使用 Linux 6.12.119，配置见 [内核配置](configs/linux-6.12.119.config)。
+## Boot the QEMU demo
+
+You supply a **static x86-64 BusyBox** and a **Linux kernel** with initramfs, framebuffer, evdev and serial support built in. The [reference configuration](configs/linux-6.12.119.config) comes from Linux 6.12.119. The build also needs a C toolchain, static libjpeg, Python 3, cpio and gzip.
+
+On Alpine Linux 3.22 x86-64, the build dependencies and emulator can be installed with the following command.
 
 ```sh
 apk add build-base linux-headers libjpeg-turbo-dev libjpeg-turbo-static python3 cpio gzip busybox-static qemu-system-x86_64
-make run BUSYBOX=/bin/busybox.static KERNEL=/path/to/bzImage
+apk info -L busybox-static
 ```
 
-将路径换成本机文件。若系统的 BusyBox 路径不同，使用 `apk info -L busybox-static` 查看。只打包时执行 `make initramfs BUSYBOX=/path/to/static-busybox`。启动脚本需要 BusyBox 的 init、sh、mount 和安装软链接功能。QEMU 默认分配 256 MiB 内存，无网络、无宿主机磁盘。
+Substitute your local paths. BusyBox must include `sh`, `init`, `mount` and support for `--install -s`.
 
-## 当前边界
+```sh
+make run BUSYBOX=/path/to/static-busybox KERNEL=/path/to/bzImage
+```
 
-公开预览版可启动桌面，运行时钟、日历、文件管理和阅读器等基础界面。文件保存在内存中，重启会丢失。串口可直接进入 root shell，仅用于隔离实验。请勿在生产环境或存有重要数据的设备上直接运行。
+The build packs `build/rootfs.cpio.gz` and starts QEMU with 256 MiB of RAM. To build the archive alone, run `make initramfs BUSYBOX=/path/to/static-busybox`.
 
-仓库包含 Web、Wi-Fi 和蓝牙前端代码。Chromium、无线固件、配套守护进程和完整安装器均未打包。这些入口在预览版中无法提供完整功能。
+> **Keep the guest isolated.** The demo runs as root and offers an unauthenticated serial shell. The default command attaches no network interface or host disk. Files in the guest disappear on reboot.
 
-开发版另有一套双分区磁盘镜像，大小 98.57 MB。在分配 256 MiB 的 QEMU 中，UEFI 1280×800 空闲时按 MemTotal 减 MemAvailable 测得 34.65 MB。该值仅对应开发版的一次采样，未计入外置 Chromium，不能当作最低内存要求。公开版使用内存根文件系统，资源占用需单独测量。
+Click **Clock** on the Dock, move the pointer across the other icons, then close the window. The same interaction is traced in [One click, one frame](docs/architecture-en.md).
 
-![开发版电源菜单](docs/desktop.png)
+![Clock in the public QEMU guest, showing the analog dial and digital clock side by side](docs/clock.png)
 
-## English overview
+## How the desktop works
 
-HMH OS is an experimental x86-64 Linux desktop written in C. It renders to DRM/KMS or a framebuffer. Use `make check` to render two PPM snapshots, or supply a static BusyBox and Linux kernel to boot the minimal, offline QEMU demo. The demo runs as root with volatile storage. It omits proprietary firmware, Chromium and the persistent disk installer.
+| Question | Implementation |
+| --- | --- |
+| How does a click reach an app? | [Linux input](gui/main_linux.c) maps the pointer to logical coordinates. The [window manager](gui/gui.c) resolves the hit and dispatches callbacks to one active app. |
+| Where does the glass effect come from? | [The lens routine](gui/liquid.inc) offsets samples from a small blurred wallpaper and adds edge highlights. |
+| Why can the Dock reverse direction smoothly? | [The animation code](gui/motion.inc) preserves spring velocity when the hover target changes. Window transitions reuse snapshots until the animation finishes. |
+| How does text stay small? | [The font generator](scripts/make-shell-type.py) packs coverage masks ahead of time. The [default CJK subset](scripts/builtin-cjk.py) covers the interface. |
+| What happens on a 16-bit display? | [The presentation path](gui/main_linux.c) converts the 32-bit canvas to RGB565 while respecting the device’s row stride. |
 
-## 参与项目
+[Read the architecture guide](docs/architecture-en.md) for the event loop, animation equations, buffer lifetimes and display fallback paths.
 
-最需要的是能复现的硬件记录，尤其是 16 位色深下的渐变、非原生分辨率下的鼠标位置，以及关闭窗口后内存能否回落。[贡献指南](CONTRIBUTING.md) 里有三个可以直接动手的实验。如果项目帮你用上了旧电脑，欢迎点 Star，或把测试结果留给下一位使用同款硬件的人。
+## What fits in memory?
 
-## 许可
+In three cold boots of the **public preview**, the median idle memory estimate was **30.52 MB** (28.25–32.91 MB). Each QEMU guest had 256 MiB of RAM and a 1024 × 768, 16-bit framebuffer. We sampled five seconds after the first render log and calculated the difference between Linux’s `MemTotal` and `MemAvailable`. The GUI process itself reported a median resident size of 4,888 KiB.
 
-项目原创部分采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。该许可对特定主体设有限制，其他使用者可在条款范围内商用。项目按源码可用方式发布。上游组件各自保留原许可。
+The **development disk** uses a separate read-only system partition. That image occupies 94 MiB (98.57 MB) and one UEFI run reported 34.65 MB at idle. The public demo keeps its root filesystem in RAM. These figures describe different builds, and neither establishes a minimum RAM requirement.
+
+[See raw readings, units and the reproduction procedure](docs/measurements.md).
+
+<details>
+<summary>Development build screenshot · power menu and glass controls</summary>
+
+![The development build with a translucent power panel and separate Shut down, Reboot and Cancel controls](docs/desktop.png)
+
+</details>
+
+## What ships today
+
+The preview includes the desktop, clock, calendar, file manager, reader and settings UI. The host preview uses simulated file data. The guest uses its temporary filesystem.
+
+The repository also contains client code for Web, Wi-Fi and Bluetooth. Chromium, wireless firmware, companion services, the full manual and the persistent disk installer are outside this preview. A visible icon alone does not establish that its external runtime is present.
+
+## Help test older PCs
+
+The most useful reports include the display backend, resolution, color depth and exact steps. A working configuration is as useful as a failure. We are especially interested in color banding on RGB565 displays and pointer alignment when the logical and physical resolutions differ.
+
+[Report a hardware result](https://github.com/fengraoyaoshi/HMH-OS/issues/new?template=hardware.md) · [Try a small experiment](CONTRIBUTING.md) · [Browse the source](gui/)
+
+## License
+
+Original HMH OS material is available under [MIT + NO CLAUDE (MITNC-1.0)](LICENSE). The license excludes specific parties. This is a source-available project. [Third-party components](THIRD_PARTY.md) retain their own licenses.
+
+---
+
+## 中文概要
+
+HMH OS 是为老款 x86-64 电脑设计的轻量 Linux 桌面实验。界面由 C 语言软件渲染，通过 DRM/KMS 或 framebuffer 显示。运行 `make check` 可以生成桌面与时钟截图，准备好静态 BusyBox 和 Linux 内核后，还可以用 `make run` 启动 QEMU 体验版。
+
+公开版在 256 MiB 内存、1024 × 768 分辨率的 QEMU 中冷启动三次，桌面空闲内存估算中位数为 30.52 MB。它使用内存文件系统，重启后数据会丢失，未打包 Chromium、无线固件和完整安装器。94 MiB 磁盘镜像和 34.65 MB 空闲读数来自另一套开发版。欢迎提交老电脑实测记录。
+
+[中文架构详解](docs/architecture.md) · [中文测量说明](docs/measurements-zh.md) · [反馈硬件兼容性](https://github.com/fengraoyaoshi/HMH-OS/issues/new?template=hardware.md)

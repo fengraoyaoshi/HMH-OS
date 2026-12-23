@@ -1,6 +1,6 @@
 # 从按下鼠标到屏幕亮起一帧
 
-[返回首页](../README.md) · [测量与硬件](measurements.md) · [English](architecture-en.md)
+[返回首页](../README.md) · [测量与硬件](measurements-zh.md) · [English](architecture-en.md)
 
 从 Dock 上点击时钟开始，可以沿着五个函数走完桌面的主要路径。先读这一条调用链，再看显示驱动，能把「画什么」和「何时显示」分开理解。
 

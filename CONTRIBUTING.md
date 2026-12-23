@@ -1,20 +1,31 @@
-# 参与 HMH OS · Contributing
+# Contributing to HMH OS
 
-先看 [许可](LICENSE)。提交改动前请确认你有权按项目现有条款贡献代码，保留第三方声明。不要提交密码、设备序列号、固件、内核二进制、个人磁盘或真实浏览记录。
+A useful first contribution is a hardware report that another person can repeat. A successful boot on an unusual display adapter is worth documenting, especially if you can include the backend, bit depth and resolution.
 
-## 三个小实验
+[Report a configuration](https://github.com/fengraoyaoshi/HMH-OS/issues/new?template=hardware.md) · [Build the demo](README.md#boot-the-qemu-demo) · [Read the renderer](docs/architecture-en.md)
 
-1. **检查鼠标坐标**。选择与屏幕比例不同的逻辑分辨率。在四角、Dock 图标和电源按钮处测试。记录实际命中位置、分辨率和黑边宽度。入口为 [main_linux.c](gui/main_linux.c)。
-2. **比较色深**。用相同壁纸分别观察 RGB565 和 32 位画面，说明哪些位置出现明显色带。若改动颜色转换，请附同一分辨率下的前后截图，避免扩大整屏缓存。
-3. **检查内存回落**。按 [测量说明](docs/measurements.md) 采样，连续打开和关闭时钟十次，再等五秒比较 RSS。注意区分暂时的快照开销和持续增长。
+## Three experiments to try
 
-## 提交改动
+### 1. Check where a click lands
 
-- 一次修改聚焦一个问题。写明复现步骤、预期结果和实测结果。
-- 运行 `make check`。涉及启动、设备或输入时，另做一次隔离虚拟机测试。
-- 图形变更注明语言、逻辑分辨率和色深。不要用固定整图哈希判断按当前日期绘制的时钟。
-- 反馈硬件时使用 [测试记录模板](.github/ISSUE_TEMPLATE/hardware.md)。无须修改主机分区。
+Choose a logical resolution with a different aspect ratio from the physical display. Move the pointer to each corner, then try the Dock and power button. Include the physical mode, logical size, black bar widths and where the pointer landed. Start in [main_linux.c](gui/main_linux.c) if you want to follow the coordinate transform.
 
-## English
+### 2. Compare gradients at two color depths
 
-Run `make check` on x86-64 Linux. For display or boot changes, also exercise the guest in isolation. Attach before/after screenshots at the same resolution, describe the backend and distinguish emulation from real hardware. Please keep reports free of identifying information and only contribute code you have permission to share under the applicable license.
+Keep the same wallpaper and resolution. Capture a 16-bit RGB565 frame and a 32-bit frame. Mark where color banding becomes distracting. For a proposed change to the conversion code, include the same region before and after and note any new buffer allocations.
+
+### 3. Track memory after closing a window
+
+Record the desktop process RSS, open and close Clock ten times, then wait five seconds and repeat the measurement. Compare it to a control run that stays idle for the same duration. A temporary peak during animation and an upward trend across cycles have different causes. See the [measurement procedure](docs/measurements.md).
+
+## Before submitting a change
+
+- Keep the patch focused. Describe how to reproduce the issue, what you expected and what you observed.
+- Run `make check`. Test boot, input and display changes in an isolated guest as well.
+- For visual changes include the language, resolution, color depth and screenshots. Clock and Calendar depend on the current date and time, so a fixed image hash is a poor regression test.
+- Only contribute work you can share under the [applicable terms](LICENSE). Preserve [third-party notices](THIRD_PARTY.md).
+- Remove account names, serial numbers, MAC addresses, SSIDs and credentials from logs. Leave firmware, disk images and kernel binaries out of patches.
+
+## 中文概要
+
+欢迎用中文或英文提交硬件记录。请说明版本、启动方式、分辨率、色深和复现步骤，先删除日志中的个人信息。提交代码前运行 `make check`，涉及启动和输入的改动还需在隔离虚拟机中测试。[硬件反馈模板](.github/ISSUE_TEMPLATE/hardware.md)

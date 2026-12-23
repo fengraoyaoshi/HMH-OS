@@ -1,68 +1,103 @@
-# 内存账本与硬件验证
+# Memory, disk size and hardware testing
 
-[首页](../README.md) · [架构](architecture.md) · [English summary](architecture-en.md#numbers-and-limits)
+[Home](../README.md) · [Renderer design](architecture-en.md) · [Raw CSV](memory.csv)
 
-## 先确定比较对象
+## What does the public preview use?
 
-**公开预览版**使用内存根文件系统。用 `make run` 启动时需要自备内核和静态 BusyBox。公开仓库没有包含完整开发镜像、专有固件或 Chromium。
+Three independent cold boots produced a median **30.52 MB** estimate at the desktop. The guest had 256 MiB of RAM. Use the table to compare runs with the same boot path, resolution and timing.
 
-**开发版**把大部分系统文件存放在只读 ext4 分区。下表来自开发版磁盘测试，图形后端是 fbdev，4 个虚拟 CPU，分配 256 MiB 内存，无交换、无网络，使用可丢弃的磁盘快照。用串口读取 `/proc/meminfo`。每行都是一次采样，没有对多次运行取平均。
+| Phase | Boot 1 | Boot 2 | Boot 3 | Median | Median GUI VmRSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Desktop | 32.91 MB | 28.25 MB | 30.52 MB | 30.52 MB | 4,888 KiB |
+| Clock open | 31.00 MB | 29.99 MB | 28.14 MB | 29.99 MB | 5,032 KiB |
+| Clock closed | 27.48 MB | 26.12 MB | 26.45 MB | 26.45 MB | 5,032 KiB |
 
-| 开发版场景 | MemTotal (KiB) | MemAvailable (KiB) | 使用估计 (MB) |
-| --- | ---: | ---: | ---: |
-| UEFI · 1280×800 · 空闲 | 207220 | 173380 | 34.65 |
-| UEFI · 打开时钟后首次采样 | 207220 | 171148 | 36.94 |
-| BIOS · 1024×768 · 空闲 | 213260 | 178940 | 35.14 |
-| BIOS · 打开时钟后首次采样 | 213260 | 176388 | 37.76 |
+Why does the guest sometimes report less used memory after opening Clock? The system estimate includes everything happening in the guest during startup. Meanwhile, the GUI process grew by 144 KiB in each run. We sampled at successive times and did not run a time-matched control. These readings cannot isolate the memory cost of opening Clock or capture allocations that were freed before sampling.
 
-手算第一行得到 `(207220 − 173380) × 1024 = 34,652,160` 字节。分配给虚拟机的内存与内核报告的 MemTotal 有差距，固件和内核预留页等不在这个计数中。MemAvailable 估计的是无需交换可以给新程序使用的内存。这个差值不代表开机峰值、整台机器全部物理内存开销或硬件最低要求。
+### Reproduce the experiment
 
-## 94 MiB 镜像里有什么
+The public demo used Linux `6.12.119-hmh`, an x86-64 Q35 machine under QEMU TCG, two virtual CPUs, 256 MiB of RAM, standard VGA and a USB tablet. The guest reported `backend=fbdev` and `1024×768` at 16 bpp. The shell and desktop came from the [public preview sources](https://github.com/fengraoyaoshi/HMH-OS/tree/7a7d2c5).
 
-| 区域 | 起始 LBA | 大小 | 用途 |
-| --- | ---: | ---: | --- |
-| 引导和对齐空间 | 0 | 1 MiB | MBR、引导器及间隙 |
-| FAT32 | 2048 | 43 MiB | 引导文件、内核、早期启动归档 |
-| ext4 | 90112 | 50 MiB | 校验后以只读方式挂载的系统目录 |
-
-按每扇区 512 字节计算，共 98,566,144 字节。镜像大小包含文件系统元数据和空闲空间。启动时先使用归档内的 BusyBox 与固件，检查系统分区的 SHA-256，再切换程序和库的路径并释放早期副本。校验用于发现两个分区不匹配，不能替代可信启动。早期启动阶段仍需容纳启动文件，读取整个分区也会增加老 U 盘的启动延迟。
-
-## 可以从源码算出的图形开销
-
-下面只计算像素载荷，不包含分配器、应用状态、字体、设备缓冲或进程的其他页。以 1280×800、每像素 4 字节为例。
-
-| 对象 | 算式 | 字节 |
-| --- | --- | ---: |
-| 一张逻辑画面 | 1280 × 800 × 4 | 4,096,000 |
-| 半分辨率壁纸，含插值边界 | 641 × 401 × 4 | 1,028,164 |
-| 低分辨率模糊背景 | 320 × 200 × 4 | 256,000 |
-| 四个圆角 | 4 × 15 × 15 × 4 | 3,600 |
-| 图标缓存的像素容量 | 8 × 3 × 112 × 112 × 4 | 1,204,224 |
-
-壁纸与模糊副本由两张整屏的 8,192,000 字节降到 1,284,164 字节。静态数组的容量和驻留页数不一定相同。应用切换还会暂时分配快照。1920×1080 时每张整屏已达 8,294,400 字节，因此报告内存时必须注明分辨率。
-
-## 如何复测公开版
-
-1. 使用首页的 `make run` 命令。在 QEMU 串口终端按 Enter 进入调试 shell。
-2. 等图标停止移动，再等待 5 秒。记录开机日志中的 `backend`、`render`、分辨率及色深。
-3. 执行以下只读命令。分别在空闲、打开时钟、关闭时钟后采样。若内核不提供 smaps_rollup，仍可记录 meminfo。
+Build the [initramfs](../README.md#boot-the-qemu-demo) first. The following invocation spells out the CPU and machine choices so they do not depend on local QEMU defaults. Substitute your kernel path.
 
 ```sh
-uname -r
-grep -E '^(MemTotal|MemAvailable|Shmem|Slab|SwapTotal):' /proc/meminfo
-awk '/^MemTotal:/ {t=$2} /^MemAvailable:/ {a=$2} END {if(a>0) printf "%.2f MB\n",(t-a)*1024/1000000}' /proc/meminfo
-pid=$(pidof hmh-gui)
-grep -E '^(Rss|Pss|Pss_Anon|Pss_File):' /proc/$pid/smaps_rollup
+qemu-system-x86_64 -accel tcg -machine q35 -cpu Opteron_G1,-pni,-cx16 \
+  -smp 2 -m 256M -no-reboot -nic none -vga std \
+  -device qemu-xhci -device usb-tablet -serial stdio \
+  -kernel /path/to/bzImage -initrd build/rootfs.cpio.gz \
+  -append 'console=ttyS0 console=tty0 vga=0x317 quiet'
 ```
 
-4. 重新冷启动三次，报告每次读数或中位数和范围。若比较两次修改，固定内核、启动参数和分辨率。不要把进程 RSS 再加到系统使用估计上。
+1. When the serial console prints `gui: render`, press Enter to activate the guest shell. Take the first reading after five seconds.
+2. Click Clock in the Dock. Wait five seconds and repeat the reading.
+3. Close Clock. Wait five seconds and take the final reading.
+4. Exit the VM and repeat twice from a cold boot. Keep all nine rows. Shorter or longer waits can materially affect the result.
 
-## 当前验证范围
+Run these commands **inside the guest** for each reading.
 
-| 环境 | 已观察到的行为 | 未覆盖 |
-| --- | --- | --- |
-| 公开版 · QEMU · 256 MiB | 直接内核引导，fbdev 1024×768、16 bpp，桌面与时钟 | 安装、掉电持久化、实体显卡 |
-| 开发版 · QEMU · BIOS / UEFI | 进入桌面、打开时钟、关机或重启 | 每种主板和固件组合 |
-| 开发版 · QEMU · 单核 K8 类 CPU，关闭 SSE3 | USB 2.0 模拟启动，桌面与时钟 | 真实 Athlon 64、FX 5200 和 AGP 芯片组 |
+```sh
+head -3 /proc/meminfo
+grep '^VmRSS' /proc/$(pidof hmh-gui)/status
+```
 
-请在 [Issues](https://github.com/fengraoyaoshi/HMH-OS/issues) 分享真机或虚拟机记录。贴出关键几行即可，先删除用户名、序列号、MAC 地址、Wi-Fi 名称和其他个人信息。
+### Check the arithmetic
+
+Linux reports these values in units of 1,024 bytes. This page uses decimal MB for the system estimate and KiB for the process reading. In trial 1 at the desktop, `MemTotal` was 213,736 KiB and `MemAvailable` was 181,600 KiB.
+
+```text
+(213736 − 181600) × 1024 = 32,907,264 bytes = 32.91 MB
+```
+
+`MemAvailable` estimates how much memory can be made available to programs without swapping. Memory reserved before the kernel reports `MemTotal` is outside the calculation. Do not add process RSS to the system estimate. The guest also requires space to boot and decompress its root filesystem. A minimum bootable RAM figure would require a separate experiment.
+
+Recompute all three medians from the [CSV](memory.csv) in the repository root.
+
+```sh
+python3 - <<'PY'
+import csv, statistics
+with open("docs/memory.csv", newline="") as f:
+    rows = list(csv.DictReader(f))
+for phase in ("home", "clock", "closed"):
+    group = [r for r in rows if r["phase"] == phase]
+    mb = [(int(r["mem_total_kib"]) - int(r["mem_available_kib"])) * 1024 / 1e6
+          for r in group]
+    print(phase, round(statistics.median(mb), 2), "MB")
+PY
+```
+
+## Where the renderer spends memory
+
+These are pixel capacities for a **1280 × 800** canvas. They exclude alignment, metadata, apps, fonts, driver buffers and temporary snapshots. A reserved static array may have fewer pages resident than its capacity suggests.
+
+| Object | Calculation | Bytes |
+| --- | --- | ---: |
+| Full logical canvas | 1280 × 800 × 4 | 4,096,000 |
+| Half-resolution wallpaper including interpolation boundary | 641 × 401 × 4 | 1,028,164 |
+| Blurred wallpaper | 320 × 200 × 4 | 256,000 |
+| Four saved corners | 4 × 15 × 15 × 4 | 3,600 |
+| Pixel capacity of all icon cache slots | 8 × 3 × 112 × 112 × 4 | 1,204,224 |
+
+Two full-size background images would take 8,192,000 bytes. The two sampled grids take 1,284,164 bytes. The tradeoff is visible on fine background detail. The procedural wallpaper mostly contains smooth gradients, which makes it a good candidate for interpolation.
+
+## Separate development disk
+
+The development image uses a 1 MiB boot and alignment area, a 43 MiB FAT32 partition and a 50 MiB read-only ext4 partition. Together they occupy **98,566,144 bytes**. The boot archive contains early firmware and tools. The loader checks the system volume against a SHA-256 digest before mounting it and discards early copies. That check detects mismatched partitions. It does not authenticate the boot chain.
+
+These are single observations using four virtual CPUs, 256 MiB of RAM, fbdev, no swap and no network. The image and its persistent installer are outside the public preview.
+
+| Boot mode | Phase | MemTotal (KiB) | MemAvailable (KiB) | Estimate |
+| --- | --- | ---: | ---: | ---: |
+| UEFI 1280 × 800 | Desktop | 207220 | 173380 | 34.65 MB |
+| UEFI 1280 × 800 | Clock open | 207220 | 171148 | 36.94 MB |
+| BIOS 1024 × 768 | Desktop | 213260 | 178940 | 35.14 MB |
+| BIOS 1024 × 768 | Clock open | 213260 | 176388 | 37.76 MB |
+
+## Hardware coverage
+
+An additional development run booted through emulated USB 2.0 on a single K8-class virtual CPU without SSE3. We observed the desktop and Clock. The emulated display used standard VGA. Physical Athlon 64 machines, AGP chipsets and GeForce FX 5200 boards still need independent testing.
+
+[Share a hardware result](https://github.com/fengraoyaoshi/HMH-OS/issues/new?template=hardware.md) with the backend, resolution, color depth, boot method and relevant log lines. Remove personal identifiers first.
+
+## 中文概要
+
+公开版三次冷启动的桌面空闲估算中位数为 30.52 MB。数据来自 256 MiB 的 QEMU 虚拟机，不代表最低内存要求。开发版使用双分区磁盘，启动方式和内存占用不同。[查看中文说明](measurements-zh.md) · [原始数据](memory.csv)

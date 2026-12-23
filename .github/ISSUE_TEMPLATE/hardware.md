@@ -1,21 +1,25 @@
 ---
-name: 硬件与虚拟机记录 / Hardware report
-about: 分享启动成功或失败的可复现结果 / Report a working or failing configuration
+name: Hardware report
+about: Document a working configuration or a reproducible failure
 title: "[Hardware] "
 ---
 
-## 环境 / Environment
+## Environment
 
 - Commit, kernel version, public demo or development image
 - Real machine or VM, CPU, motherboard or VM model, RAM
 - GPU or virtual display, BIOS or UEFI, boot medium
-- Display backend, resolution, bpp
+- Display backend, resolution, bits per pixel
 
-## 测试结果 / Results
+## Results
 
-- Boot, pointer alignment, Clock, window close
-- Steps and expected / observed behavior
+- Did the desktop appear? Did the pointer align with the icons?
+- Could you open and close Clock?
+- Steps, expected behavior and observed behavior
 - Optional memory readings with sampling time
 
-请只贴必要日志，删除设备序列号、账号、Wi-Fi 名称和其他私人信息。
-Remove identifying details before attaching logs.
+Remove serial numbers, account names, Wi-Fi names and other identifying details before attaching logs.
+
+## 中文提示
+
+可以直接用中文填写。请注明真机或虚拟机、硬件配置、启动方式、显示模式和测试结果。上传前请删除日志中的个人信息。
