@@ -1,0 +1,4 @@
+tty1::once:/bin/hmh-gui
+ttyS0::askfirst:/bin/sh
+::ctrlaltdel:/bin/reboot
+::shutdown:/bin/sync

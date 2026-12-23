@@ -1,0 +1,10 @@
+#!/bin/sh
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs tmpfs /tmp
+mkdir -p /dev/pts /data/hmh /data/docs /run /var/log
+mount -t devpts devpts /dev/pts
+exec /bin/busybox init

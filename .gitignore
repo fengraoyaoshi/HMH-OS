@@ -1,0 +1,8 @@
+/build/
+/gui/cjk16.bin
+*.tar.*
+*.img
+*.iso
+*.pem
+.env*
+__pycache__/
