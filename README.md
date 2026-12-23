@@ -2,9 +2,23 @@
 
 **一个面向 x86-64 老电脑的轻量 Linux 桌面实验。** 用 C 直接绘制窗口、图标和文字，通过 DRM/KMS 或 framebuffer 显示画面。首个公开版本提供桌面源码、无窗口预览工具和可在 QEMU 中启动的最小系统。
 
-[English overview](#english-overview) · [MITNC-1.0](LICENSE) · [第三方组件](THIRD_PARTY.md)
+[![Desktop preview](https://github.com/fengraoyaoshi/HMH-OS/actions/workflows/preview.yml/badge.svg)](https://github.com/fengraoyaoshi/HMH-OS/actions/workflows/preview.yml) · [MITNC-1.0](LICENSE) · [第三方组件](THIRD_PARTY.md)
+
+**[English guide](docs/architecture-en.md)** · **[渲染与启动详解](docs/architecture.md)** · **[内存测量与硬件验证](docs/measurements.md)** · [参与测试](CONTRIBUTING.md)
+
+A tiny Linux desktop in C for older x86-64 PCs. Render it headlessly with `make check`, or boot it in an offline QEMU guest. No X server or Wayland compositor required.
 
 ![HMH OS 公开版在 QEMU 中启动后的桌面](docs/qemu.png)
+
+## 从哪开始
+
+| 你想做什么 | 入口 |
+| --- | --- |
+| 先看效果 | [时钟](docs/clock.png) · [开发版玻璃电源菜单](docs/desktop.png) |
+| 在 Linux 上跑起来 | [生成两张桌面快照](#在-linux-上预览) · [启动虚拟机](#从源码启动) |
+| 看懂每一帧 | [一次点击的完整路径](docs/architecture.md) · [输入和显示驱动](gui/main_linux.c) |
+| 检查「不到 40 MB」的口径 | [开发版实测原始数值与复测方法](docs/measurements.md) |
+| 有老电脑或不同的显示设备 | [提交硬件测试记录](https://github.com/fengraoyaoshi/HMH-OS/issues/new?template=hardware.md) |
 
 ## 三个值得看的地方
 
@@ -15,6 +29,11 @@
 ![时钟应用](docs/clock.png)
 
 ## 在 Linux 上预览
+
+```sh
+git clone https://github.com/fengraoyaoshi/HMH-OS.git
+cd HMH-OS
+```
 
 需要 x86-64 Linux、C 编译器、GNU Make、Python 3 和 libjpeg 开发包。Debian 或 Ubuntu 可执行下列命令。
 
@@ -53,6 +72,10 @@ make run BUSYBOX=/bin/busybox.static KERNEL=/path/to/bzImage
 ## English overview
 
 HMH OS is an experimental x86-64 Linux desktop written in C. It renders to DRM/KMS or a framebuffer. Use `make check` to render two PPM snapshots, or supply a static BusyBox and Linux kernel to boot the minimal, offline QEMU demo. The demo runs as root with volatile storage. It omits proprietary firmware, Chromium and the persistent disk installer.
+
+## 参与项目
+
+最需要的是能复现的硬件记录，尤其是 16 位色深下的渐变、非原生分辨率下的鼠标位置，以及关闭窗口后内存能否回落。[贡献指南](CONTRIBUTING.md) 里有三个可以直接动手的实验。如果项目帮你用上了旧电脑，欢迎点 Star，或把测试结果留给下一位使用同款硬件的人。
 
 ## 许可
 
