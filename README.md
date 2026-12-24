@@ -2,7 +2,7 @@
 
 **A small x86-64 Linux desktop with a software renderer and a browser built for it.** Open the compass, press Space and follow a water drop from the left channel to the right. The page, the subtitles, the video controls and the translucent window all end up in the same pixel buffer.
 
-[![Desktop preview](https://github.com/fengraoyaoshi/HMH-OS/actions/workflows/preview.yml/badge.svg)](https://github.com/fengraoyaoshi/HMH-OS/actions/workflows/preview.yml) · [20-second tour](docs/tour.mp4) · [Run it](#try-it-on-linux) · [Wave internals](docs/wave.md) · [Measurements](docs/performance.md) · [License](LICENSE) · [中文概要](#中文概要)
+[![Desktop preview](https://github.com/fengraoyaoshi/HMH-OS/actions/workflows/preview.yml/badge.svg)](https://github.com/fengraoyaoshi/HMH-OS/actions/workflows/preview.yml) · [20-second tour](docs/tour.mp4) · [Run it](#try-it-on-linux) · [Wave internals](docs/wave.md) · [Measurements](docs/performance.md) · [Apache-2.0](LICENSE) · [中文概要](#中文概要)
 
 ![Wave Studio playing an H.264 calibration movie with WebVTT subtitles, an HTML button and a JavaScript time display in QEMU](docs/wave.png)
 
@@ -118,7 +118,7 @@ This repository contains the desktop, Wave, test assets, a reference kernel conf
 
 ## License
 
-Original HMH code uses [MITNC-1.0](LICENSE) with the **No Claude** condition. This custom source-available license differs from standard MIT. Third-party code, fonts and libraries retain [their respective terms](THIRD_PARTY.md).
+The [HMH OS authors](NOTICE) license the original HMH OS code, including Wave, under the [Apache License, Version 2.0](LICENSE) (`Apache-2.0`). Third-party code, fonts and libraries retain [their own licenses](THIRD_PARTY.md).
 
 ## 中文概要
 
@@ -127,5 +127,7 @@ HMH OS 是面向 x86-64 电脑的实验性 Linux 桌面。窗口、玻璃效果�
 运行 `make check desktop-test` 可以先看桌面。完整网页和音视频体验请按上面的 Alpine 步骤构建 `make run-media`。也可用 `python3 scripts/wave-vm.py --kernel "$KERNEL" 视频.mp4` 离线试播自己的文件。按空格播放，I 查看帧数，F 全屏，C 开关字幕，V 换字幕轨。网络演示只适合可信内容，当前不支持 DRM、MSE、WebRTC、WebGL 或云原神。
 
 94 MiB 是独立开发磁盘的总大小。公开仓库提供源码和最小启动包构建脚本，内核与固件需自行准备。96 MiB BIOS 虚拟机三次启动的桌面占用中位数为 23.96 MiB，播放短片为 37.26 MiB。内核预留另计，40 MiB 不能视作启动要求或全部场景的占用上限。
+
+HMH OS 和 Wave 的原创代码采用 [Apache-2.0](LICENSE) 许可。第三方代码、字体和库保留[各自的许可](THIRD_PARTY.md)。
 
 [中文桌面架构](docs/architecture.md) · [浏览器设计](docs/wave.md) · [性能与内存实测](docs/performance.md) · [硬件反馈](.github/ISSUE_TEMPLATE/hardware.md)

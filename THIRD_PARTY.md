@@ -1,6 +1,6 @@
 # Third-party materials
 
-[MITNC-1.0](LICENSE) from [the-shop/mitnc](https://github.com/the-shop/mitnc) applies to original HMH work. The custom identifier used here is `LicenseRef-MITNC-1.0`. The components below retain their own terms.
+The [Apache License, Version 2.0](LICENSE) (SPDX identifier `Apache-2.0`) covers the original work of the [HMH OS authors](NOTICE). The third-party components listed below retain their own terms.
 
 ## Files included in this tree
 
@@ -49,4 +49,4 @@ The Han atlas is a separate 2-bit file. `wave-type.py` also generates the joinin
 
 ## 中文概要
 
-MITNC-1.0 适用于 HMH 的原创部分。字体、内核、BusyBox、QuickJS、FFmpeg、dav1d 和系统共享库保留各自许可。示例视频使用程序绘制的画面和 Sound 生成的水滴音效，按左、右、中测试声道。构建脚本会校验 FFmpeg 和 QuickJS 源码包。分发镜像前请按实际二进制、字体和固件核对许可、源码与声明要求。
+[Apache-2.0](LICENSE) 适用于 HMH OS 的原创部分。字体、内核、BusyBox、QuickJS、FFmpeg、dav1d 和系统共享库保留各自许可。示例视频使用程序绘制的画面和 Sound 生成的水滴音效，按左、右、中测试声道。构建脚本会校验 FFmpeg 和 QuickJS 源码包。分发镜像前请按实际二进制、字体和固件核对许可、源码与声明要求。

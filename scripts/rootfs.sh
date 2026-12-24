@@ -13,7 +13,7 @@ ln -s busybox "$root/bin/sh"
 install -m755 build/hmh-gui "$root/bin/"
 install -m755 system/init "$root/init"
 install -m644 system/inittab "$root/etc/inittab"
-install -m644 gui/cjk16.bin gui/OFL.txt "$root/usr/share/hmh/"
+install -m644 gui/cjk16.bin gui/OFL.txt LICENSE NOTICE "$root/usr/share/hmh/"
 if [ "${MEDIA:-0}" = 1 ]; then
     sh scripts/install-wave.sh "$root" build/hmh-stream assets/wave \
         assets/licenses/ffmpeg/COPYING.LGPLv2.1 build/hmh-js
