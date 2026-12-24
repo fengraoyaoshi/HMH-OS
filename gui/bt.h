@@ -25,7 +25,7 @@ const char *bt_adapter_name(void);       /* e.g. "Intel BE202" */
 
 void bt_power(int on);
 void bt_scan_start(void);
-int  bt_scan_poll(BtDev *out, int max);  /* 0 = still scanning */
+int  bt_scan_poll(BtDev *out, int max);  /* >0 count, -1 empty, 0 pending */
 int  bt_scan_count(void);
 
 void bt_pair(const char *addr);

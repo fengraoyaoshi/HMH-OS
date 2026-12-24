@@ -56,7 +56,25 @@ static void lens(int x,int y,int w,int h,float r,int dark)
     float hw=w*.5f, hh=h*.5f;
     for(int j=-3;j<h+8;j++) {
         if ((unsigned)(y+j)>=(unsigned)c->h) continue;
+        /* Past the rounded rim, shift and glint vanish. The blurred source
+         * changes once every four columns. Keep the exact two blend steps. */
+        int margin=(int)ceilf(fmaxf(r,10.f));
+        int fast=(g_wall_blur && j>=margin && j<h-margin && r>=10.f &&
+                  x+margin>=0 && x+w-margin<=c->w && w>2*margin);
         for(int i=-4;i<w+4;i++) {
+            if(fast && i==margin) {
+                float light=(dark?.07f:.16f)-.10f*(j+.5f-hh)/h;
+                unsigned *row=c->px+(size_t)(y+j)*c->w;
+                for(int k=x+margin;k<x+w-margin;){
+                    int end=(k|3)+1;
+                    if(end>x+w-margin) end=x+w-margin;
+                    unsigned tint=mix_rgb(wall_soft(k,y+j),0x10234d,dark?.65f:.22f);
+                    unsigned fill=mix_rgb(tint,0xe4f6ff,light);
+                    while(k<end) row[k++]=fill;
+                }
+                i=w-margin-1;
+                continue;
+            }
             if ((unsigned)(x+i)>=(unsigned)c->w) continue;
             float u=i+.5f-hw,v=j+.5f-hh;
             float dx=fabsf(u)-hw+r,dy=fabsf(v)-hh+r;

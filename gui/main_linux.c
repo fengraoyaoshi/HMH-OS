@@ -11,6 +11,8 @@
  * ============================================================ */
 #define _GNU_SOURCE
 #include "gui.h"
+#include "pixels.h"
+#include "scanout.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -181,6 +183,9 @@ struct drm_event_vblank {
 #define DRM_IO(nr) _IO(DRM_IOCTL_BASE, nr)
 #define DRM_IOWR(nr, type) _IOWR(DRM_IOCTL_BASE, nr, type)
 
+struct drm_get_cap { __u64 capability, value; };
+#define DRM_CAP_DUMB_PREFER_SHADOW 0x4
+#define DRM_IOCTL_GET_CAP DRM_IOWR(0x0c, struct drm_get_cap)
 #define DRM_IOCTL_SET_MASTER        DRM_IO(0x1e)
 #define DRM_IOCTL_MODE_GETRESOURCES DRM_IOWR(0xA0, struct drm_mode_card_res)
 #define DRM_IOCTL_MODE_GETCRTC      DRM_IOWR(0xA1, struct drm_mode_crtc)
@@ -385,10 +390,14 @@ static void gui_log(const char *fmt, ...)
 /* render surface -> physical framebuffer                           */
 /* ---------------------------------------------------------------- */
 static unsigned int *g_render;          /* logical render buffer (32 bpp) */
+static size_t render_bytes;
+static int trim_rows,rows_trimmed;
 static int g_lw, g_lh;                  /* logical size                   */
 static int g_direct;                    /* drawing straight into g_fb     */
 static int g_dst_x, g_dst_y, g_dst_w, g_dst_h;
 static int *g_xmap;
+static ScanHistory scan_history;
+static int allow_video_scanout;
 static int g_disp_gen;
 
 /* ---------------------------------------------------------------- */
@@ -929,6 +938,10 @@ static int drm_open(void)
     g_panel_w = g_drm.panel_w;
     g_panel_h = g_drm.panel_h;
     g_drm_active = 1;
+    struct drm_get_cap pref_shadow={.capability=DRM_CAP_DUMB_PREFER_SHADOW};
+    allow_video_scanout=ioctl(g_drm.fd,DRM_IOCTL_GET_CAP,&pref_shadow)==0 &&
+                         pref_shadow.value==0 && !getenv("HMH_SHADOW");
+    gui_log("gui: KMS video path=%s\n",allow_video_scanout?"native eligible":"shadow");
     gui_log("gui: backend=drm %dx%d pitch=%u\n",
             g_fb_w, g_fb_h, g_drm.buf[1].pitch);
     err = NULL;
@@ -955,7 +968,8 @@ static void drm_clear_bars(void) { }
 
 static void display_free(void)
 {
-    free(g_render);
+    if(g_render) munmap(g_render,render_bytes);
+    render_bytes=0;trim_rows=rows_trimmed=0;
     free(g_xmap);
     g_render = 0;
     g_xmap = 0;
@@ -964,9 +978,10 @@ static void display_free(void)
 static void fb_clear(void);
 
 /* (re)create the render surface for the current display settings */
-static void display_setup(void)
+static int display_setup(void)
 {
     int lw, lh;
+    scan_history=(ScanHistory){0};
 
     /* the render presets are relative to the native panel size: for DRM that
        is the preferred mode of the connector, not the mode we happen to have
@@ -1005,22 +1020,30 @@ static void display_setup(void)
         g_dst_x = (g_fb_w - g_dst_w) / 2;
         g_dst_y = (g_fb_h - g_dst_h) / 2;
 
-        g_render = calloc((size_t)lw * (size_t)lh, sizeof(unsigned int));
+        render_bytes=(size_t)lw*lh*sizeof(unsigned int);
+        g_render=mmap(NULL,render_bytes,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+        if(g_render==MAP_FAILED) g_render=NULL;
         g_xmap = malloc((size_t)g_dst_w * sizeof(int));
         if (!g_render || !g_xmap) {
             fprintf(stderr, "hmh-gui: out of memory for %dx%d\n", lw, lh);
             display_free();
+            /* A direct canvas requires packed XRGB. A 16/24-bit or padded
+             * framebuffer cannot safely stand in for an array of uint32_t. */
+            if(g_drm_active || g_fb_bpp!=32 || g_fb_line!=(size_t)g_fb_w*4) return 0;
             g_direct = 1;
+            g_dst_x=g_dst_y=0;
             g_dst_w = g_fb_w;
             g_dst_h = g_fb_h;
             g_lw = g_fb_w;
             g_lh = g_fb_h;
-            return;
+            return 1;
         }
         for (int x = 0; x < g_dst_w; x++)
             g_xmap[x] = (int)((long)x * lw / g_dst_w);
     }
 
+    trim_rows=getenv("HMH_ECO") && !g_drm_active && g_fb_bpp==32 &&
+              g_fb_w==lw && g_fb_h==lh && g_fb_line==(size_t)lw*4;
     if (g_drm_active) drm_clear_bars();
     else if (!g_direct) fb_clear();
 
@@ -1032,6 +1055,7 @@ static void display_setup(void)
             fclose(d);
         }
     }
+    return 1;
 }
 
 /* black out the letterbox bars; only needed when the rect is not full screen */
@@ -1086,42 +1110,26 @@ static void ptr_map(int *x, int *y)
 static void fb_present(void)
 {
     if (!g_direct) {
-        unsigned char *base = (unsigned char *)g_fb;
-
-        if (g_fb_bpp == 32 && g_dst_w == g_lw && g_dst_h == g_lh) {
-            /* 1:1 scanout: row copies are much cheaper than the xmap loop */
-            size_t bytes = (size_t)g_dst_w * 4;
-            for (int y = 0; y < g_dst_h; y++) {
-                const unsigned int *src = g_render + (size_t)y * (size_t)g_lw;
-                memcpy(base + (size_t)(g_dst_y + y) * g_fb_line +
-                       (size_t)g_dst_x * 4, src, bytes);
-            }
-        } else {
-            for (int y = 0; y < g_dst_h; y++) {
-                const unsigned int *src =
-                    g_render + (size_t)((long)y * g_lh / g_dst_h) * g_lw;
-                unsigned char *row = base + (size_t)(g_dst_y + y) * g_fb_line;
-
-                if (g_fb_bpp == 32) {
-                    unsigned int *p = (unsigned int *)row + g_dst_x;
-                    for (int x = 0; x < g_dst_w; x++) p[x] = src[g_xmap[x]];
-                } else if (g_fb_bpp == 24) {
-                    unsigned char *p = row + (size_t)g_dst_x * 3;
-                    for (int x = 0; x < g_dst_w; x++) {
-                        unsigned int c = src[g_xmap[x]];
-                        p[x * 3 + 0] = (unsigned char)(c & 0xff);
-                        p[x * 3 + 1] = (unsigned char)((c >> 8) & 0xff);
-                        p[x * 3 + 2] = (unsigned char)((c >> 16) & 0xff);
-                    }
-                } else if (g_fb_bpp == 16) {
-                    unsigned short *p = (unsigned short *)row + g_dst_x;
-                    for (int x = 0; x < g_dst_w; x++) {
-                        unsigned int c = src[g_xmap[x]];
-                        p[x] = (unsigned short)(((c >> 8) & 0xf800) |
-                                                ((c >> 5) & 0x07e0) |
-                                                ((c >> 3) & 0x001f));
-                    }
-                }
+        GuiDamage changes[2];
+        int count=gui_damage_rects(changes);
+        ScanSurface dst={(uint8_t *)g_fb,g_fb_line,g_dst_x,g_dst_y,g_dst_w,g_dst_h,
+                         g_fb_bpp,g_xmap};
+        scan_present(&scan_history,dst,g_render,g_lw,g_lh,changes,count);
+        /* Only the native single-buffer fbdev path has one coherent,
+         * readable front image. Keep animation and scaled/DRM buffers
+         * intact. Discard whole, anonymous pages once per media sequence. */
+        if(count!=1) rows_trimmed=0;
+        else if(trim_rows && !rows_trimmed) {
+            long page=sysconf(_SC_PAGESIZE);
+            int y=changes[0].y,h=changes[0].h;
+            if(page>0 && y>=0 && h>0 && y<=g_lh-h) {
+                size_t lo=(size_t)y*g_fb_line/page*page;
+                size_t hi=((size_t)(y+h)*g_fb_line+page-1)/page*page;
+                if(hi>render_bytes) hi=render_bytes;
+                gui_shadow_trimmed(g_fb,lo,hi);
+                if(lo) madvise(g_render,lo,MADV_DONTNEED);
+                if(hi<render_bytes) madvise((char *)g_render+hi,render_bytes-hi,MADV_DONTNEED);
+                rows_trimmed=1;
             }
         }
     }
@@ -1186,6 +1194,43 @@ static void run_selftest(Canvas *cv)
     fb_present();
 }
 
+/* Optional memory profile. Prefer the driver's existing fbdev buffer only
+ * after it has reported a usable packed framebuffer. Keep the KMS fallback
+ * on machines without fbdev emulation. */
+static int boot_options(char wave[256])
+{
+    FILE *file=fopen("/proc/cmdline","r");
+    if(!file) return 0;
+    char word[256];
+    int eco=0;
+    while(fscanf(file,"%255s",word)==1) {
+        if(!strcmp(word,"hmh.eco=1")) eco=1;
+        /* Offline VM preview. Accept only home or a single local /data
+         * filename. Do not turn boot arguments into network requests. */
+        if(!strcmp(word,"hmh.wave=home")) strcpy(wave,"wave:home");
+        if(!strncmp(word,"hmh.wave=/data/",15)) {
+            const char *name=word+15;
+            if(*name && *name!='.' && !name[strspn(name,
+                "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")])
+                strcpy(wave,word+9);
+        }
+    }
+    fclose(file);
+    return eco;
+}
+static int fb_available(void)
+{
+    int fd=open("/dev/fb0",O_RDWR|O_CLOEXEC);
+    if(fd<0) return 0;
+    struct fb_var_screeninfo vi;
+    struct fb_fix_screeninfo fi;
+    int ok=ioctl(fd,FBIOGET_VSCREENINFO,&vi)>=0 &&
+           ioctl(fd,FBIOGET_FSCREENINFO,&fi)>=0 && vi.xres>=320 && vi.yres>=240 &&
+           (vi.bits_per_pixel==16 || vi.bits_per_pixel==24 || vi.bits_per_pixel==32) &&
+           fi.line_length>=vi.xres*(vi.bits_per_pixel/8);
+    close(fd);
+    return ok;
+}
 int main(int argc, char **argv)
 {
     int selftest = 0, no_drm = 0;
@@ -1199,6 +1244,12 @@ int main(int argc, char **argv)
     if (tty >= 0) ioctl(tty, KDSETMODE, KD_GRAPHICS);
 
     /* Prefer KMS page flips; the fbdev path stays as the fallback. */
+    char wave[256]={0};
+    if(boot_options(wave)) {
+        setenv("HMH_ECO","1",1);
+        if(fb_available()) no_drm=1;
+        gui_log("gui: low memory profile, preferred backend=%s\n",no_drm?"fbdev":"drm");
+    }
     if (!no_drm) drm_open();
 
     int fbfd = -1;
@@ -1273,10 +1324,16 @@ int main(int argc, char **argv)
     canvas_init(&screen, g_fb, g_fb_w, g_fb_h);
     gui_init(&screen);
 
-    display_setup();
+    if(!display_setup()) {
+        if(tty>=0) ioctl(tty,KDSETMODE,KD_TEXT);
+        return 1;
+    }
     display_canvas(&screen);
     gui_resize(&screen);
-    gui_intro();
+    if(!selftest && wave[0]) {
+        wm_open_arg("wave",wave);
+        gui_log("gui: Wave preview ready\n");
+    } else gui_intro();
 
     if (selftest) {
         FILE *d = fopen("/dev/ttyS0", "w");
@@ -1287,7 +1344,7 @@ int main(int argc, char **argv)
     }
 
     int mx = g_fb_w / 2, my = g_fb_h / 2;
-    int shift = 0, ctrl = 0;
+    int shift = 0, ctrl = 0, alt = 0;
     unsigned last_tick = 0;
     unsigned last_scan = 0;
     unsigned last_draw = 0;
@@ -1299,9 +1356,16 @@ int main(int argc, char **argv)
         if (g_kbd >= 0)   { pfd[n].fd = g_kbd;   pfd[n].events = POLLIN; kbd_i = n++; }
         if (g_mouse >= 0) { pfd[n].fd = g_mouse; pfd[n].events = POLLIN; mouse_i = n++; }
 
+        /* A completed video frame wakes the WM even between timer ticks. */
+        int media_fd=wave_notification_fd();
+        if(media_fd>=0) {
+            pfd[n].fd=media_fd;
+            pfd[n++].events=POLLIN;
+        }
+
         /* WebSocket progress must not depend on keyboard/mouse activity.
            Subtract rendering and KMS flip time from the next deadline. */
-        int web = gui_web_active();
+        int web = gui_fast_tick();
         unsigned period = 1000u / (disp_hz() > 0 ? disp_hz() : 60);
         unsigned elapsed = now_ms() - last_tick;
         int wait = web ? (elapsed >= period ? 0 : (int)(period - elapsed)) : 120;
@@ -1312,6 +1376,8 @@ int main(int argc, char **argv)
         }
         int r = poll(pfd, (nfds_t)n, wait);
         unsigned t = now_ms();
+        int frame_ready=r>0 && media_fd>=0 && (pfd[n-1].revents&POLLIN);
+        if(media_fd>=0) --n;  /* The input loop only consumes evdev records. */
 
         /* USB devices enumerate after the GUI starts: keep looking for a while */
         if (!g_mouse_abs && scans < 15 && (t - last_scan) > 700) {
@@ -1344,6 +1410,10 @@ int main(int argc, char **argv)
                                 ctrl = ev.value ? 1 : 0;
                                 continue;
                             }
+                            if (ev.code == KEY_LEFTALT || ev.code == KEY_RIGHTALT) {
+                                alt = ev.value ? 1 : 0;
+                                continue;
+                            }
                             if (ev.code == KEY_F11 && ev.value == 2) continue;
                             /* 0 = release, 1 = press, 2 = kernel autorepeat */
                             if (ev.value == 0) continue;
@@ -1351,7 +1421,7 @@ int main(int argc, char **argv)
                             if (!k) continue;
                             e.type = EV_KEY;
                             e.key = k;
-                            e.mods = (shift ? MOD_SHIFT : 0) | (ctrl ? MOD_CTRL : 0);
+                            e.mods = (shift ? MOD_SHIFT : 0) | (ctrl ? MOD_CTRL : 0) | (alt ? MOD_ALT : 0);
                             gui_event(&e);
                         }
                     } else if (i == mouse_i) {
@@ -1375,6 +1445,7 @@ int main(int argc, char **argv)
                             ptr_map(&bx, &by);
                             e.type = ev.value ? EV_MOUSE_DOWN : EV_MOUSE_UP;
                             e.x = bx; e.y = by; e.button = 1;
+                            e.mods = (shift ? MOD_SHIFT : 0) | (ctrl ? MOD_CTRL : 0) | (alt ? MOD_ALT : 0);
                             gui_event(&e);
                         } else if (ev.type == EV_SYN && ev.code == SYN_REPORT) {
                             if (mx < 0) mx = 0;
@@ -1394,7 +1465,7 @@ int main(int argc, char **argv)
             }
         }
 
-        if (t - last_tick >= (web ? period : 250u)) {
+        if (frame_ready || t - last_tick >= (web ? period : 250u)) {
             last_tick = t;
             Event e;
             memset(&e, 0, sizeof e);
@@ -1405,7 +1476,10 @@ int main(int argc, char **argv)
 
         /* the Settings app can change the render resolution at runtime */
         if (disp_generation() != g_disp_gen) {
-            display_setup();
+            if(!display_setup()) {
+                if(tty>=0) ioctl(tty,KDSETMODE,KD_TEXT);
+                return 1;
+            }
             display_canvas(&screen);
             gui_resize(&screen);
         }
@@ -1413,9 +1487,25 @@ int main(int argc, char **argv)
         /* frame rate cap, so that a high refresh setting actually redraws faster */
         {
             unsigned interval = (unsigned)(1000 / (disp_hz() > 0 ? disp_hz() : 60));
-            if ((unsigned)(t - last_draw) >= interval || (web && last_tick == t && last_draw != t)) {
+            if (frame_ready || (unsigned)(t - last_draw) >= interval || (web && last_tick == t && last_draw != t)) {
                 last_draw = t;
-                if (gui_frame(t)) fb_present();
+                unsigned *back=NULL;
+#ifndef HMH_HOST
+                if(allow_video_scanout && g_drm_active && !g_drm.flip_broken &&
+                   g_fb_bpp==32 && g_fb_w==g_lw && g_fb_h==g_lh &&
+                   g_fb_line==(size_t)g_lw*4) back=g_fb;
+#endif
+                int direct=gui_video_scanout(t,back);
+                if(direct>0) {
+                    static int reported;
+                    if(!reported) {
+                        gui_log("gui: first native fullscreen video frame %dx%d\n",g_lw,g_lh);
+                        reported=1;
+                    }
+                    /* Neither back buffer matches the RAM shadow any more. */
+                    scan_history=(ScanHistory){0};
+                    drm_flip();
+                } else if(direct<0 && gui_frame(t)) fb_present();
             }
         }
         if (gui_should_quit()) break;

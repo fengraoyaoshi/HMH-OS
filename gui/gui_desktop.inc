@@ -28,7 +28,7 @@ enum DesktopIcon {
 static const DesktopItem g_desk_items[TILE_COUNT] = {
     [TILE_CLOCK] = { "Clock",    "clock",    ICON_APP,    RGB(0, 190, 220) },
     [TILE_CALENDAR] = { "Calendar", "calendar", ICON_APP,    RGB(190, 120, 240) },
-    [TILE_WEB] = { "Web",      "web",      ICON_APP,    RGB(70, 150, 240) },
+    [TILE_WEB] = { "Wave",     "wave",      ICON_APP,    RGB(70, 150, 240) },
     [TILE_FILES] = { "Files",    "files",    ICON_FOLDER, RGB(240, 200, 90) },
     [TILE_READER] = { "Reader",   "reader",   ICON_APP,    RGB(110, 170, 255) },
     [TILE_MANUAL] = { "Manual",   "reader",   ICON_DOC,    RGB(110, 170, 255), "/usr/share/hmh/manual.txt" },

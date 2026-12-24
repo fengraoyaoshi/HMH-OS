@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Wave Studio</title>
+  <style>
+    body { background:#e9f1fb; color:#152b49; font-size:16px }
+    main { margin:0 auto; max-width:640px }
+    h1 { margin:0 0 5px; font-size:23px }
+    p { margin:4px 0 10px }
+    small { font-size:14px; color:#476687 }
+    video { border-radius:12px; margin:0 0 12px }
+    section { border-radius:16px; background:white; padding:14px 18px }
+    .live { color:#006a52; font-weight:bold }
+    a { color:#0677cb }
+    @media (max-height:660px) { main {max-width:510px} small {display:none} }
+    @media (max-height:490px) { main {max-width:346px} h1 {display:none} }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Wave Studio</h1>
+    <p><small>Local playback &nbsp; / &nbsp; HTML, CSS and JavaScript</small></p>
+    <video id="film" controls poster="cover.jpg" title="Stereo check" src="ripple.mp4">
+      <track kind="captions" srclang="en" label="Stereo test" src="stereo.vtt" default>
+      <track kind="subtitles" srclang="zh" label="中文" src="ripple.srt">
+    </video>
+    <section>
+      <p><span id="state">Use the player controls</span> &nbsp; <span id="position"></span></p>
+      <button id="toggle" type="button">Play</button>
+      <button id="middle" type="button">Jump to 3s</button>
+      <button type="button" onclick="document.querySelector('video').muted = !document.querySelector('video').muted; this.textContent = document.querySelector('video').muted ? 'Unmute' : 'Mute'">Mute</button>
+    </section>
+    <p><small>Press V for Chinese captions. Use [ and ] to adjust timing.</small></p>
+  </main>
+  <script src="studio.js"></script>
+</body>
+</html>

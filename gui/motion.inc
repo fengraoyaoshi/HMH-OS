@@ -11,7 +11,37 @@ static float reveal[N_DESK];
 static unsigned under_cursor[17][12];
 static int saved_x, saved_y, saved_w, saved_h;
 
-int gui_animating(void) { return animating || zoom || intro_running || g_dirty; }
+static int pending_pointer, pending_media, damaged;
+static GuiDamage damage[2];
+static const unsigned *shadow_front;
+static size_t shadow_lo,shadow_hi;
+void gui_shadow_trimmed(const unsigned *front,size_t lo,size_t hi)
+{
+    shadow_front=front;shadow_lo=lo;shadow_hi=hi;
+}
+void gui_shadow_restore(void)
+{
+    if(!shadow_front) return;
+    size_t size=(size_t)g_screen.w*g_screen.h*sizeof(unsigned);
+    if(shadow_lo<=shadow_hi && shadow_hi<=size) {
+        memcpy(g_screen.px,shadow_front,shadow_lo);
+        if(size>shadow_hi)
+            memcpy((char *)g_screen.px+shadow_hi,(const char *)shadow_front+shadow_hi,size-shadow_hi);
+    }
+    shadow_front=NULL;
+}
+void wm_media_changed(void) { pending_media=1; }
+int gui_damage_rects(GuiDamage out[2])
+{
+    if(!damaged) return 0;
+    memcpy(out,damage,sizeof damage);
+    return damaged;
+}
+int gui_cursor_damage(GuiDamage out[2])
+{
+    return damaged==2?gui_damage_rects(out):0;
+}
+int gui_animating(void) { return animating || zoom || intro_running || g_dirty || pending_pointer || pending_media; }
 
 /* Analytic damped spring, including velocity on a direction reversal. */
 static float approach(Spring *s, float target, float dt)
@@ -28,8 +58,9 @@ static float approach(Spring *s, float target, float dt)
 
 static void motion_reset(void)
 {
+    shadow_front=NULL;
     free(outgoing); outgoing=NULL;
-    saved_w=saved_h=0;
+    saved_w=saved_h=pending_pointer=pending_media=damaged=0;
     zoom=capture_window=animating=intro_running=intro_pending=0;
     memset(dock_lift,0,sizeof dock_lift);
     memset(desk_lift,0,sizeof desk_lift);
@@ -50,6 +81,7 @@ static void motion_window(int opening)
             size_t bytes=(size_t)g_screen.w*g_screen.h*4;
             outgoing=malloc(bytes);
             if(outgoing) {
+                gui_shadow_restore();
                 memcpy(outgoing,g_screen.px,bytes);
                 for(int i=0;i<saved_h;i++)
                     memcpy(outgoing+(size_t)(saved_y+i)*g_screen.w+saved_x,under_cursor[i],saved_w*4);
@@ -60,6 +92,7 @@ static void motion_window(int opening)
         capture_window=1;
     } else if(!zoom) {
         /* Preserve the last composited frame before the app frees its state. */
+        gui_shadow_restore();
         memcpy(g_backbuf,g_screen.px,(size_t)g_screen.w*g_screen.h*4);
         for(int i=0;i<saved_h;i++)
             memcpy(g_backbuf+(size_t)(saved_y+i)*g_screen.w+saved_x,under_cursor[i],saved_w*4);
@@ -119,10 +152,9 @@ static void motion_blit(void)
         int amount=roundf(t*255);
         for(int y=g_win_y-3;y<g_win_y-3+sh;y++) {
             size_t off=(size_t)y*g_screen.w+g_win_x-3;
-            for(int x=0;x<sw;x++) {
-                unsigned next=x>=shift?g_backbuf[off+x-shift]:wall_color(g_win_x-3+x,y);
-                g_screen.px[off+x]=blend(outgoing[off+x],next,amount);
-            }
+            for(int x=0;x<shift;x++)
+                g_screen.px[off+x]=blend(outgoing[off+x],wall_color(g_win_x-3+x,y),amount);
+            pix_mix(g_screen.px+off+shift,outgoing+off+shift,g_backbuf+off,sw-shift,amount);
         }
         return;
     }

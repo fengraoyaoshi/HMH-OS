@@ -15,11 +15,17 @@
 #include <string.h>
 #include <unistd.h>
 
-#define SCAN_FILE   "/tmp/wifi-scan.txt"
-#define STATE_FILE  "/tmp/wifi-state"
+#ifndef HMH_RADIO_DIR
+#define HMH_RADIO_DIR "/tmp"
+#endif
+#define STATE_FILE HMH_RADIO_DIR "/wifi-state"
+#ifndef HMH_HOST
+#define SCAN_TEMPLATE HMH_RADIO_DIR "/wifi-scan-XXXXXX"
+static char scan_path[] = SCAN_TEMPLATE;
+#endif
 
 static char g_iface[16] = "";
-static int  g_iface_done;
+
 
 static int  g_scan_running;
 static int  g_scan_ready;
@@ -32,6 +38,11 @@ static char g_ip[32] = "";
 /* ---------------------------------------------------------------- */
 /* helpers                                                          */
 /* ---------------------------------------------------------------- */
+#ifndef HMH_HOST
+#include <dirent.h>
+#ifndef HMH_NET_DIR
+#define HMH_NET_DIR "/sys/class/net"
+#endif
 static char *shell_quote(const char *s)
 {
     /* wrap in single quotes; ' becomes '\'' */
@@ -53,39 +64,33 @@ static char *shell_quote(const char *s)
     return out;
 }
 
-static int file_has(const char *path)
-{
-    return access(path, R_OK) == 0;
-}
-
-/* ---------------------------------------------------------------- */
-/* interface discovery + state                                      */
-/* ---------------------------------------------------------------- */
-#ifndef HMH_HOST
+/* Firmware and USB adapters may appear after the desktop starts. */
 static void find_iface(void)
 {
-    if (g_iface_done) return;
-    g_iface_done = 1;
-
-    FILE *p = popen("ls /sys/class/net 2>/dev/null", "r");
-    if (!p) return;
-    char line[64];
-    while (fgets(line, sizeof line, p)) {
-        char *nl = strpbrk(line, "\r\n");
-        if (nl) *nl = 0;
-        if (!strncmp(line, "wlan", 4) || !strncmp(line, "wl", 2)) {
-            snprintf(g_iface, sizeof g_iface, "%s", line);
-            break;
-        }
+    if (g_iface[0]) {
+        char path[sizeof HMH_NET_DIR + sizeof g_iface];
+        snprintf(path, sizeof path, "%s/%s", HMH_NET_DIR, g_iface);
+        if (access(path, F_OK) == 0) return;
+        g_iface[0] = 0;
     }
-    pclose(p);
+    DIR *dir = opendir(HMH_NET_DIR);
+    if (!dir) return;
+    struct dirent *e;
+    while ((e = readdir(dir)) != NULL) {
+        const char *n = e->d_name;
+        size_t len = strlen(n);
+        if (strncmp(n, "wl", 2) || len >= sizeof g_iface) continue;
+        if (strspn(n, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") != len)
+            continue;
+        memcpy(g_iface, n, len + 1);
+        if (!strncmp(n, "wlan", 4)) break;
+    }
+    closedir(dir);
 }
 #else
 static void find_iface(void)
 {
-    if (g_iface_done) return;
-    g_iface_done = 1;
-    snprintf(g_iface, sizeof g_iface, "%s", "wlan0");
+    memcpy(g_iface, "wlan0", 6);
 }
 #endif
 
@@ -109,22 +114,24 @@ const char *wifi_state_text(void) { return g_state; }
 int wifi_state(void)
 {
 #ifndef HMH_HOST
+    g_ip[0] = 0;
     FILE *f = fopen(STATE_FILE, "r");
     if (f) {
         char buf[128] = "";
-        if (fgets(buf, sizeof buf, f)) {
+        int valid = fgets(buf, sizeof buf, f) != NULL;
+        fclose(f);
+        if (valid) {
             char *nl = strpbrk(buf, "\r\n");
             if (nl) *nl = 0;
             snprintf(g_state, sizeof g_state, "%s", buf);
             if (!strncmp(buf, "connected ", 10)) {
-                snprintf(g_ip, sizeof g_ip, "%s", buf + 10);
+                snprintf(g_ip, sizeof g_ip, "%.31s", buf + 10);
                 if (!strcmp(g_ip, "no-ip")) g_ip[0] = 0;
                 return 3;
             }
             if (!strncmp(buf, "connecting", 10)) return 2;
             if (!strncmp(buf, "failed", 6)) return 4;
         }
-        fclose(f);
     }
     if (g_scan_running) return 1;
     return 0;
@@ -155,30 +162,43 @@ void wifi_scan_start(void)
     g_scan_running = 1;
 
 #ifndef HMH_HOST
-    {
-        char cmd[256];
-        snprintf(cmd, sizeof cmd,
-                 "(ifconfig %s up 2>/dev/null; "
-                 "iw reg set $(cat /data/hmh/regdom 2>/dev/null || echo CN) >/dev/null 2>&1; "
-                 "iw dev %s scan > %s 2>/dev/null; "
-                 "echo @done >> %s) &", g_iface, g_iface, SCAN_FILE, SCAN_FILE);
-        if (system(cmd) < 0) { g_scan_running = 0; g_scan_ready = 1; }
+    memcpy(scan_path, SCAN_TEMPLATE, sizeof scan_path);
+    int fd = mkstemp(scan_path);
+    if (fd < 0) { g_scan_running = 0; g_scan_ready = 1; return; }
+    close(fd);
+    char cmd[384];
+    int len = snprintf(cmd, sizeof cmd,
+            "(ifconfig %s up 2>/dev/null; "
+            "iw reg set \"$(cat /data/hmh/regdom 2>/dev/null || echo CN)\" >/dev/null 2>&1; "
+            "iw dev %s scan 2>/dev/null; echo @done) > %s &", g_iface, g_iface, scan_path);
+    if (len < 0 || (size_t)len >= sizeof cmd || system(cmd) != 0) {
+        wifi_scan_cancel();
+        g_scan_ready = 1;
     }
 #endif
 }
 
+void wifi_scan_cancel(void)
+{
+#ifndef HMH_HOST
+    if (g_scan_running) unlink(scan_path);
+#endif
+    g_scan_count = g_scan_running = g_scan_ready = 0;
+}
+
+#ifndef HMH_HOST
 static void parse_scan(void)
 {
-    FILE *f = fopen(SCAN_FILE, "r");
+    FILE *f = fopen(scan_path, "r");
     if (!f) return;
-
+    g_scan_count = 0;
     char line[256];
     int cur = -1;
     while (fgets(line, sizeof line, f)) {
         char *nl = strpbrk(line, "\r\n");
         if (nl) *nl = 0;
 
-        if (!strncmp(line, "@done", 5)) { g_scan_ready = 1; continue; }
+        if (!strcmp(line, "@done")) { g_scan_running = 0; g_scan_ready = 1; break; }
 
         if (!strncmp(line, "BSS ", 4)) {
             cur = -1;
@@ -215,7 +235,9 @@ static void parse_scan(void)
         out++;
     }
     g_scan_count = out;
+    if (g_scan_ready) unlink(scan_path);
 }
+#endif
 
 int wifi_scan_poll(WifiNet *out, int max)
 {
@@ -238,14 +260,14 @@ int wifi_scan_poll(WifiNet *out, int max)
         g_scan_ready = 1;
     }
 #else
-    if (g_scan_running && file_has(SCAN_FILE)) parse_scan();
+    if (g_scan_running) parse_scan();
 #endif
 
     if (!g_scan_ready) return 0;
 
     int n = g_scan_count < max ? g_scan_count : max;
     for (int i = 0; i < n; i++) out[i] = g_nets[i];
-    return n > 0 ? n : 0;
+    return n > 0 ? n : -1;
 }
 
 int wifi_scan_count(void) { return g_scan_count; }
@@ -258,6 +280,7 @@ void wifi_connect(const char *ssid, const char *psk)
     if (!ssid || !ssid[0]) return;
 
 #ifdef HMH_HOST
+    (void)psk;
     snprintf(g_state, sizeof g_state, "connecting %s", ssid);
 #else
     char *qs = shell_quote(ssid);
@@ -265,9 +288,9 @@ void wifi_connect(const char *ssid, const char *psk)
     if (!qs || !qp) { free(qs); free(qp); return; }
 
     char cmd[512];
-    snprintf(cmd, sizeof cmd,
+    int len = snprintf(cmd, sizeof cmd,
              "(/bin/wifi connect %s %s > /tmp/wifi-connect.log 2>&1) &", qs, qp);
-    system(cmd);
+    if (len > 0 && (size_t)len < sizeof cmd) system(cmd);
 
     free(qs);
     free(qp);

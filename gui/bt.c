@@ -13,8 +13,14 @@
 #include <string.h>
 #include <unistd.h>
 
-#define SCAN_FILE  "/tmp/bt-scan.txt"
-#define STATE_FILE "/tmp/bt-state"
+#ifndef HMH_RADIO_DIR
+#define HMH_RADIO_DIR "/tmp"
+#endif
+#define STATE_FILE HMH_RADIO_DIR "/bt-state"
+#ifndef HMH_HOST
+#define SCAN_TEMPLATE HMH_RADIO_DIR "/bt-scan-XXXXXX"
+static char scan_path[] = SCAN_TEMPLATE;
+#endif
 
 static int  g_scan_running, g_scan_ready, g_scan_count;
 static BtDev g_devs[BT_MAX_DEV];
@@ -47,10 +53,6 @@ static void run_bg(const char *cmd)
     system(buf);
 #endif
 }
-
-#ifndef HMH_HOST
-static int file_exists(const char *p) { return access(p, R_OK) == 0; }
-#endif
 
 int bt_available(void)
 {
@@ -108,7 +110,9 @@ int bt_state(void)
     FILE *f = fopen(STATE_FILE, "r");
     if (f) {
         char buf[96] = "";
-        if (fgets(buf, sizeof buf, f)) {
+        int valid = fgets(buf, sizeof buf, f) != NULL;
+        fclose(f);
+        if (valid) {
             char *nl = strpbrk(buf, "\r\n");
             if (nl) *nl = 0;
             snprintf(g_state, sizeof g_state, "%s", buf);
@@ -117,7 +121,6 @@ int bt_state(void)
             if (!strncmp(buf, "pairing", 7)) return 2;
             if (!strncmp(buf, "failed", 6)) return 4;
         }
-        fclose(f);
     }
     if (g_scan_running) return 2;
     if (access("/sys/class/bluetooth/hci0", F_OK) != 0) return 0;
@@ -147,25 +150,30 @@ void bt_scan_start(void)
     g_scan_count = 0;
 
 #ifndef HMH_HOST
-    unlink(SCAN_FILE);
-    /* bt scan prints one device per line, then we append @done */
-    run_bg("ifconfig lo up; /bin/bt on; bluetoothctl --timeout 12 scan on 2>/dev/null "
-           "| sed -n 's/.*Device \\([0-9A-F:]*\\) \\(.*\\)/\\1 \\2/p' | sort -u > " SCAN_FILE "; "
-           "echo @done >> " SCAN_FILE);
+    memcpy(scan_path, SCAN_TEMPLATE, sizeof scan_path);
+    int fd = mkstemp(scan_path);
+    if (fd < 0) { g_scan_running = 0; g_scan_ready = 1; return; }
+    close(fd);
+    char cmd[384];
+    snprintf(cmd, sizeof cmd,
+             "ifconfig lo up; /bin/bt on; { bluetoothctl --timeout 12 scan on 2>/dev/null "
+             "| sed -n 's/.*Device \\([0-9A-F:]*\\) \\(.*\\)/\\1 \\2/p' | sort -u; "
+             "echo @done; } > %s", scan_path);
+    run_bg(cmd);
 #endif
 }
 
+#ifndef HMH_HOST
 static void parse_scan(void)
 {
-#ifndef HMH_HOST
-    FILE *f = fopen(SCAN_FILE, "r");
+    FILE *f = fopen(scan_path, "r");
     if (!f) return;
     char line[128];
     g_scan_count = 0;
     while (fgets(line, sizeof line, f)) {
         char *nl = strpbrk(line, "\r\n");
         if (nl) *nl = 0;
-        if (!strncmp(line, "@done", 5)) { g_scan_ready = 1; continue; }
+        if (!strcmp(line, "@done")) { g_scan_running = 0; g_scan_ready = 1; break; }
         if (g_scan_count >= BT_MAX_DEV) continue;
         char addr[18] = "", name[48] = "";
         if (sscanf(line, "%17s %47[^\n]", addr, name) < 1) continue;
@@ -176,8 +184,9 @@ static void parse_scan(void)
         snprintf(d->name, sizeof d->name, "%s", name);
     }
     fclose(f);
-#endif
+    if (g_scan_ready) unlink(scan_path);
 }
+#endif
 
 int bt_scan_poll(BtDev *out, int max)
 {
@@ -199,7 +208,7 @@ int bt_scan_poll(BtDev *out, int max)
         g_scan_ready = 1;
     }
 #else
-    if (g_scan_running && file_exists(SCAN_FILE)) parse_scan();
+    if (g_scan_running) parse_scan();
 #endif
     if (!g_scan_ready) return 0;
     int n = g_scan_count < max ? g_scan_count : max;

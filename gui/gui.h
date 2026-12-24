@@ -75,6 +75,7 @@ void glass_sheen(Canvas *c, int x, int y, int w, int h, int strength);
 /* ---------------------------------------------------------------- */
 /* text (8x16 bitmap font, integer scaling)                         */
 /* ---------------------------------------------------------------- */
+const unsigned char *wm_font_bitmap(unsigned cp);
 int  text_w(const char *s, int scale);
 int  text_h(int scale);
 void text(Canvas *c, int x, int y, const char *s, unsigned int color, int scale);
@@ -261,8 +262,22 @@ void gui_init(Canvas *screen);
 void gui_resize(Canvas *screen);
 void gui_event(const Event *e);        /* keyboard / mouse / tick   */
 int  gui_web_active(void);
+int  gui_fast_tick(void);
+int  wave_notification_fd(void);
 int gui_animating(void);
+typedef struct { int x,y,w,h; } GuiDamage;
+/* One media region or two cursor regions. Zero requests a full present. */
+void wm_media_changed(void);
+int gui_damage_rects(GuiDamage out[2]);
+/* Native fbdev can keep the immutable rows outside an active media strip.
+ * lo and hi are byte offsets bracketing the rows kept in the scratch map. */
+void gui_shadow_trimmed(const unsigned *front,size_t lo,size_t hi);
+void gui_shadow_restore(void);
+int gui_cursor_damage(GuiDamage out[2]);
 void gui_intro(void);
+/* Return -1 to request normal compositing, 0 for idle, 1 for a complete
+ * opaque render in a packed XRGB back buffer of the current logical size. */
+int gui_video_scanout(unsigned now_ms,unsigned *target);
 int  gui_frame(unsigned now_ms);   /* returns 1 when it redrew */
 int  gui_should_quit(void);
 

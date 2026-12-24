@@ -2605,6 +2605,12 @@ static void wifi_poll(App *a, unsigned now_ms)
     s->now_ms = now_ms;
 
     if (!wifi_available()) {
+        if (s->scan_pending || s->wifi_scanned || s->nnet) {
+            wifi_scan_cancel();
+            s->scan_pending = s->wifi_scanned = s->nnet = 0;
+            s->wifi_sel = -1;
+            changed = 1;
+        }
         if (s->link_state != WIFI_LINK_IDLE) {
             s->link_state = WIFI_LINK_IDLE;
             changed = 1;
@@ -2617,8 +2623,9 @@ static void wifi_poll(App *a, unsigned now_ms)
         WifiNet tmp[WIFI_MAX_NET];
         int n = wifi_scan_poll(tmp, WIFI_MAX_NET);
 
-        if (n > 0) {
+        if (n != 0) {
             int i;
+            if (n < 0) n = 0;
             for (i = 0; i < n && i < WIFI_MAX_NET; i++) s->nets[i] = tmp[i];
             s->nnet = n;
             s->scan_pending = 0;
@@ -2627,7 +2634,8 @@ static void wifi_poll(App *a, unsigned now_ms)
             if (s->wifi_sel >= s->nnet) s->wifi_sel = -1;
             changed = 1;
         } else if (now_ms - s->scan_started > 12000u) {
-            /* the scan helper never reported: stop waiting and retry */
+            /* A late response must not overwrite a subsequent scan. */
+            wifi_scan_cancel();
             s->scan_pending = 0;
             s->wifi_scanned = 1;
             s->nnet = 0;

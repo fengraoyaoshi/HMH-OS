@@ -1,5 +1,8 @@
 # Memory, disk size and hardware testing
 
+> Historical desktop-only baseline. The Wave build has a different memory profile. See [current results](performance.md).
+
+
 [Home](../README.md) · [Renderer design](architecture-en.md) · [Raw CSV](memory.csv)
 
 ## What does the public preview use?

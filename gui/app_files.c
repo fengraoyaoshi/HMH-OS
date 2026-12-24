@@ -31,6 +31,7 @@
 
 #define _GNU_SOURCE
 #include "gui.h"
+#include "wave_url.h"
 
 #include <ctype.h>
 #include <stdlib.h>
@@ -1796,6 +1797,13 @@ static void open_selected(App *a)
         /* markdown goes to the dedicated Reader app */
         path_join(path, sizeof path, s->cwd, s->ent[s->sel].name);
         wm_open_arg("reader", path);
+    } else if ((!strncmp(s->cwd,"/data/",6) || !strcmp(s->cwd,"/data")) &&
+               (wave_kind(s->ent[s->sel].name)!=W_PAGE ||
+                name_ends_with_ci(s->ent[s->sel].name,".svg") ||
+                name_ends_with_ci(s->ent[s->sel].name,".html") ||
+                name_ends_with_ci(s->ent[s->sel].name,".htm"))) {
+        path_join(path, sizeof path, s->cwd, s->ent[s->sel].name);
+        wm_open_arg("wave", path);
     } else {
         open_viewer(a, s->sel);
     }

@@ -1,0 +1,13 @@
+#!/bin/sh
+# The fresh RAM-backed boot system has no persisted ALSA mixer state.
+# Assign the media group no capture device. Run once per cold boot.
+if [ ! -e /run/wave-audio-ready ] && [ -d /dev/snd ]; then
+    for node in /dev/snd/controlC* /dev/snd/pcmC*D*p; do
+        [ -c "$node" ] || continue
+        chgrp 29 "$node" && chmod 0660 "$node"
+    done
+    if [ ! -f /data/hmh/skip-audio-init ]; then
+        /bin/hmh-audio-init 2>/dev/null
+    fi
+    : > /run/wave-audio-ready
+fi

@@ -26,7 +26,8 @@ int  wifi_available(void);              /* a wlan* interface exists */
 const char *wifi_iface(void);
 
 void wifi_scan_start(void);             /* async: fills the list on the next poll */
-int  wifi_scan_poll(WifiNet *out, int max);  /* >0 = finished, count; 0 = still scanning */
+void wifi_scan_cancel(void);
+int  wifi_scan_poll(WifiNet *out, int max);  /* >0 count, -1 empty, 0 pending */
 int  wifi_scan_count(void);
 
 void wifi_connect(const char *ssid, const char *psk);   /* async */

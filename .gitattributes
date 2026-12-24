@@ -1,2 +1,9 @@
 * text=auto eol=lf
 *.png binary
+*.jpg binary
+*.bin binary
+*.opus binary
+*.mp4 binary
+*.S text eol=lf
+*.vtt text eol=lf
+*.srt text eol=lf

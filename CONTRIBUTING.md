@@ -21,7 +21,9 @@ Record the desktop process RSS, open and close Clock ten times, then wait five s
 ## Before submitting a change
 
 - Keep the patch focused. Describe how to reproduce the issue, what you expected and what you observed.
-- Run `make check`. Test boot, input and display changes in an isolated guest as well.
+- Run `make check desktop-test` with the default assembly path and again with `ASM=0`. See [the comparison procedure](docs/performance.md).
+- For browser patches, run `make browser-test paint-test`. For network or playlist changes, include `make http-extended` with the FFmpeg CLI available. For rate or clock changes, run `make rate-test`. Use the bundled nonmusical calibration material.
+- Test boot, input and display changes in an isolated guest as well. Include a minimal page for layout issues. A trace from the I overlay helps distinguish decoding from drawing.
 - For visual changes include the language, resolution, color depth and screenshots. Clock and Calendar depend on the current date and time, so a fixed image hash is a poor regression test.
 - Only contribute work you can share under the [applicable terms](LICENSE). Preserve [third-party notices](THIRD_PARTY.md).
 - Remove account names, serial numbers, MAC addresses, SSIDs and credentials from logs. Leave firmware, disk images and kernel binaries out of patches.

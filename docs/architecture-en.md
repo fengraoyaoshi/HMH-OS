@@ -91,16 +91,20 @@ The Linux backend uses kernel ioctls to enumerate connectors and modes, choose a
 
 When the display and canvas differ in size, the presentation code fits the image inside the display, centers it and precomputes a horizontal column map. The destination row stride comes from the device. At 24 bpp the presenter writes B, G and R bytes. At 16 bpp it packs five red, six green and five blue bits. The 32-bit native-size path can copy complete rows.
 
+## What changes when a video is playing?
+
+The screen buffer belongs to the window manager. An idle desktop can move a pointer by restoring the saved patch under the old cursor and redrawing its new patch. An inline movie invalidates a larger rectangle. The compositor clips to the media box, replays drawing within that clip and redraws the cursor. Changes to window geometry, menus or an animation trigger a full composite. A [test](../tests/wave_ui.c) compares both paths byte for byte.
+
+A page flip can select a different buffer on the next frame. [The presenter](../gui/scanout.c) keeps separate damage histories for the two destinations, merges outstanding regions and handles repeated use of the same destination. It also maps logical damage to scaled pixels using the same sampling rule as a full repaint.
+
+On native, tightly packed XRGB8888 KMS surfaces, an opaque fullscreen video can draw straight into the current back buffer when the driver allows it. Graphics devices requesting a RAM shadow, different pitches, scaling, fbdev and failed flip events retain the ordinary path. The first normal frame after direct playback repaints the shadow. The CPU still performs composition and video color conversion.
+
 ## Numbers and limits
 
-The [public guest experiments](measurements.md) cover three cold boots, including the initial desktop, opening Clock and closing the window. The median initial reading was 30.52 MB.
+See [the current tests and measurement procedure](performance.md). The earlier [desktop-only measurements](measurements.md) used a different build. Compare runs with the same boot layout, RAM, backend, physical resolution, logical resolution and bit depth.
 
-The development disk image is 94 MiB. A 256 MiB QEMU guest running that disk reported 34.65 MB at idle with a 1280×800 framebuffer, using `(MemTotal − MemAvailable) × 1024` bytes. This excludes memory already reserved before MemTotal is reported. That separate boot layout needs its own memory budget.
-
-For comparable numbers, report the commit, boot layout, kernel, virtual or physical CPU, RAM, display backend, resolution, color depth and raw meminfo lines. Keep the same mode across trials. [See the complete measurements](measurements.md).
-
-The optional Web client uses an external Chromium process, the DevTools protocol and JPEG frames. The demo ships without Chromium, wireless firmware or network services. Rendering a clock in QEMU does not establish hardware video decoding or cloud gaming performance.
+[Wave](wave.md) parses and paints its own pages. It starts separate workers for I/O, codecs and JavaScript. The main build excludes the historical DevTools client. A clear video URL exercises a different set of interfaces from a cloud gaming service.
 
 ## 中文概要
 
-桌面和主机预览共用一套 C 绘制逻辑。输入事件经窗口管理器分发，应用在逻辑画布上绘制，Linux 后端负责缩放、色深转换与显示。玻璃效果采样预先模糊的壁纸，弹簧动画在鼠标反向移动时保留速度。[阅读完整中文架构说明](architecture.md)
+桌面从 Linux 输入事件开始，用 C 完成布局、窗口与动效，SSE2 加速像素处理。视频播放时，窗口管理器按区域重绘，并为两个显示缓冲分别记录变化。满足条件的全屏视频可直接画到 KMS 后缓冲。[中文桌面详解](architecture.md) · [Wave 浏览器](wave.md) · [实测与限制](performance.md)

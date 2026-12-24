@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Channel check</title>
+<style>
+:root { --ink:#182941; --paper:#f5f5ef; --accent:#086658 }
+body { background:var(--paper); color:var(--ink); font-size:16px }
+main { max-width:830px; margin:0 auto }
+header { display:flex; justify-content:space-between; align-items:center; margin-bottom:14px }
+header a { color:var(--accent); text-decoration:none }
+b { font-weight:bold }
+section { padding:24px; background:#ffffff; border-radius:22px; margin-bottom:14px }
+section:first-child { margin-top:0 }
+#panel { display:grid; grid-template-columns:1.55fr 1fr; align-items:center; gap:21px }
+canvas { display:block; width:100% }
+h1 { font-size:30px; margin:8px 0 }
+p { margin:10px 0; line-height:1.4 }
+small { color:#54677c; font-size:14px }
+#state { color:var(--accent); font-weight:bold }
+audio { margin:0 }
+footer { display:flex; justify-content:space-between }
+@media (max-width:700px) {
+  #panel {grid-template-columns:1fr;gap:8px} main {max-width:465px}
+  h1 {font-size:22px} section {padding:12px} p {margin:4px 0}
+}
+</style>
+</head>
+<body>
+<main>
+<header><b>Wave &nbsp; / &nbsp; Audio lab</b><a href="field.html">Field notes &#8599;</a></header>
+<section id="panel">
+  <canvas id="scope" width="448" height="254">Left, right and both channels.</canvas>
+  <article>
+    <small>HEADPHONE TEST &nbsp; / &nbsp; 06 S</small>
+    <h1>Where is the drop?</h1>
+    <p>Listen for three drops. The first is on your left, the second on your right. The last is in the center.</p>
+    <button type="button" id="toggle">Listen</button>
+    <button type="button" id="theme">Change colors</button>
+    <p id="state">Ready</p>
+  </article>
+</section>
+<audio id="track" src="channels.opus" title="Stereo / Three drops" controls></audio>
+<footer><small>Canvas 2D &nbsp; / &nbsp; Opus</small><small>Markers follow playback time</small></footer>
+</main>
+<script src="scope.js"></script>
+</body>
+</html>

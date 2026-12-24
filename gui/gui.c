@@ -3,6 +3,7 @@
  * ============================================================ */
 #define _GNU_SOURCE
 #include "gui.h"
+#include "pixels.h"
 
 
 #include <stdlib.h>
@@ -123,14 +124,13 @@ static unsigned int blend(unsigned int dst, unsigned int src, int a)
 void rect_alpha(Canvas *c, int x, int y, int w, int h, unsigned int col, int alpha)
 {
     int ax = x + c->ox, ay = y + c->oy;
-    for (int yy = ay; yy < ay + h; yy++) {
-        if (yy < c->cy0 || yy >= c->cy1) continue;
-        for (int xx = ax; xx < ax + w; xx++) {
-            if (xx < c->cx0 || xx >= c->cx1) continue;
-            size_t i = (size_t)yy * c->w + xx;
-            c->px[i] = blend(c->px[i], col, alpha);
-        }
-    }
+    int left = ax < c->cx0 ? c->cx0 : ax;
+    int right = ax+w > c->cx1 ? c->cx1 : ax+w;
+    int end = ay+h > c->cy1 ? c->cy1 : ay+h;
+    if (left>=right) return;
+    for (int yy=ay<c->cy0 ? c->cy0 : ay; yy<end; ++yy)
+        pix_tint(c->px+(size_t)yy*c->w+left, right-left, col, alpha);
+
 }
 
 void rect_round(Canvas *c, int x, int y, int w, int h, int r, unsigned int col)
@@ -214,7 +214,11 @@ static inline unsigned wall_color(int x,int y)
 }
 static void wall_row(unsigned *row,int y,int start,int end)
 {
-    for(int x=start;x<end;x++) row[x]=wall_color(x,y);
+    if(start>=end) return;
+    if(start&1){ row[start]=wall_color(start,y); ++start; }
+    int stride=g_wall_w/2+1;
+    const unsigned *p=g_wall+(size_t)(y/2)*stride+start/2;
+    pix_expand(row+start,p,(y&1)?p+stride:NULL,end-start);
 }
 static unsigned wall_soft(int x,int y)
 {
@@ -437,7 +441,7 @@ void glass_sheen(Canvas *c, int x, int y, int w, int h, int strength)
         int x0 = x < c->cx0 ? c->cx0 : x;
         int x1 = x + w > c->cx1 ? c->cx1 : x + w;
         unsigned int *row = c->px + (size_t)sy * c->w;
-        for (int i = x0; i < x1; i++) row[i] = blend(row[i], C_WHITE, a);
+        if (x1>x0) pix_tint(row+x0,x1-x0,C_WHITE,a);
     }
 }
 /* snapshot/restore helpers so window content can be masked to rounded corners */
@@ -582,6 +586,12 @@ static const unsigned char *font_lookup(unsigned int cp)
     return 0;
 }
 
+const unsigned char *wm_font_bitmap(unsigned cp)
+{
+    font_load();
+    return font_lookup(cp);
+}
+
 static int utf8_decode(const unsigned char **pp)
 {
     const unsigned char *p = *pp;
@@ -654,6 +664,36 @@ static int smooth_text(Canvas *c,int x,int y,int cp,unsigned color,int scale)
     }
     x+=c->ox; y+=c->oy;
     int stride=k*(k==2?16:8);
+    /* Common 1x and 2x UI glyphs reuse their downsampled coverage. The
+     * cache is independent of text color, theme and destination position. */
+    if(scale==1 || scale==2) {
+        typedef struct { int code,scale; unsigned char alpha[1024]; } GlyphMask;
+        static GlyphMask table[96];
+        GlyphMask *slot=table+(((unsigned)cp*31u+(unsigned)scale*73u)%96);
+        if(slot->code!=cp || slot->scale!=scale) {
+            slot->code=cp;slot->scale=scale;
+            for(int j=0;j<16*scale;j++) {
+                int a=j*k/scale,b=(j*k+k+scale-1)/scale;
+                for(int i=0;i<w;i++) {
+                    int u=i*k/scale,v=(i*k+k+scale-1)/scale,sum=0;
+                    for(int row=a;row<b;row++) for(int t=u;t<v;t++) {
+                        int n=row*stride+t;
+                        sum+=(mask[n/2]>>(n%2?0:4))&15;
+                    }
+                    slot->alpha[j*w+i]=(unsigned char)(sum*17/((b-a)*(v-u)));
+                }
+            }
+        }
+        int left=x<c->cx0?c->cx0-x:0;
+        int right=x+w>c->cx1?c->cx1-x:w;
+        if(left>=right) return 1;
+        for(int j=0;j<16*scale;j++) {
+            if(y+j<c->cy0 || y+j>=c->cy1) continue;
+            unsigned *dst=c->px+(size_t)(y+j)*c->w+(x+left);
+            pix_glyph(dst,slot->alpha+j*w+left,(size_t)(right-left),color);
+        }
+        return 1;
+    }
     for(int j=0;j<16*scale;j++){
         if(y+j<c->cy0 || y+j>=c->cy1) continue;
         int a=j*k/scale,b=(j*k+k+scale-1)/scale;
@@ -936,7 +976,8 @@ int wm_client_height(void) { return g_fullscreen ? g_win_h : g_win_h - TITLEBAR_
 
 void wm_invalidate(void) { g_dirty = 1; }
 
-static char g_launch_arg[256];
+static char g_launch_arg[2048];
+static void open_requested(const char *app_id);
 
 const char *wm_launch_arg(void) { return g_launch_arg; }
 
@@ -950,7 +991,7 @@ void wm_open_arg(const char *app_id, const char *arg)
         g_dirty = 1;
         return;
     }
-    wm_open(app_id);
+    open_requested(app_id);
 }
 
 void wm_set_title(const char *t)
@@ -970,6 +1011,12 @@ void wm_close_window(void)
 }
 
 void wm_open(const char *app_id)
+{
+    g_launch_arg[0]=0;
+    open_requested(app_id);
+}
+
+static void open_requested(const char *app_id)
 {
     App *a = app_find(app_id);
     if (!a) return;
@@ -1091,7 +1138,17 @@ static void draw_desktop(void)
     if (!g_active || (zoom && !outgoing)) draw_desktop_icons();
 }
 
-int gui_web_active(void) { return g_active && !strcmp(g_active->id,"web"); }
+extern int wave_busy(void);
+extern int wave_hide_pointer(void);
+extern int wave_paint_damage(Canvas *canvas,GuiDamage *bounds);
+int gui_web_active(void)
+{
+    return g_active && (!strcmp(g_active->id,"web") || !strcmp(g_active->id,"wave"));
+}
+int gui_fast_tick(void)
+{
+    return g_active && (!strcmp(g_active->id,"web") || wave_busy());
+}
 
 static int dock_start(void) { return (g_screen.w-g_napps*(TB_APP_W+6)+6)/2; }
 
@@ -1326,7 +1383,10 @@ void gui_event(const Event *e)
     }
 
     switch (e->type) {
-    case EV_MOUSE_MOVE:
+    case EV_MOUSE_MOVE: {
+        int last_hover=g_desk_hover;
+        int above_dock=g_mouse_y<g_screen.h-TASKBAR_H-8 &&
+                       e->y<g_screen.h-TASKBAR_H-8;
         g_mouse_x = e->x;
         g_mouse_y = e->y;
         g_cursor_seen = 1;
@@ -1340,6 +1400,14 @@ void gui_event(const Event *e)
         if (!g_active) {
             int idx = -1;
             g_desk_hover = desk_hit(e->x, e->y, &idx) ? idx : -1;
+            /* No control has changed appearance. A pending tick, resize or
+             * transition always takes precedence over cursor-only damage. */
+            if (last_hover==g_desk_hover && above_dock && saved_h &&
+                !g_dirty && !animating && !zoom && !intro_running && !intro_pending &&
+                (unsigned)e->x<(unsigned)g_screen.w && (unsigned)e->y<(unsigned)g_screen.h) {
+                pending_pointer=1;
+                return;
+            }
         } else {
             g_desk_hover = -1;
         }
@@ -1352,6 +1420,7 @@ void gui_event(const Event *e)
         g_dirty = 1;
         break;
 
+    }
     case EV_MOUSE_DOWN:
         g_mouse_x = e->x;
         g_mouse_y = e->y;
@@ -1509,10 +1578,10 @@ static const char *g_cursor_shape[] = {
 
 static void draw_cursor(void)
 {
-    if (!g_cursor_seen) return;
+    if (!g_cursor_seen || (g_fullscreen && wave_hide_pointer())) return;
     int cx = g_mouse_x, cy = g_mouse_y;
     saved_h=0;
-    if(g_active && !g_fullscreen && !zoom && (unsigned)cx<(unsigned)g_screen.w && (unsigned)cy<(unsigned)g_screen.h){
+    if(!g_fullscreen && !zoom && (unsigned)cx<(unsigned)g_screen.w && (unsigned)cy<(unsigned)g_screen.h){
         saved_x=cx; saved_y=cy;
         saved_w=g_screen.w-cx<12?g_screen.w-cx:12;
         saved_h=g_screen.h-cy<17?g_screen.h-cy:17;
@@ -1636,10 +1705,66 @@ void disp_set_hz(int hz)
     g_dirty = 1;
 }
 
+extern int wave_full_video(void);
+int gui_video_scanout(unsigned now_ms,unsigned *target)
+{
+    /* The display owns both scanout buffers. Borrow only the back buffer
+     * for a complete opaque frame, and restore the WM canvas immediately.
+     * The first normal frame must rebuild any stale shadow pixels. */
+    static int stale;
+    if(!target || !g_fullscreen || !g_active || strcmp(g_active->id,"wave") ||
+       !wave_full_video() || g_power_menu || zoom || intro_pending ||
+       intro_running || capture_window) {
+        if(stale) {wm_invalidate();stale=0;}
+        return -1;
+    }
+    unsigned *saved=g_screen.px;
+    g_screen.px=target;
+    int result=gui_frame(now_ms);
+    g_screen.px=saved;
+    if(result) stale=1;
+    return result;
+}
+
 int gui_frame(unsigned now_ms)
 {
     g_now = now_ms;
+    damaged=0;
     if(!gui_animating() && !intro_pending) return 0;
+    /* Only a decoded frame or a changed playback clock is pending. All
+     * scene transitions, input and geometry changes require a full render. */
+    int media=pending_media;
+    pending_media=0;
+    if(media && !pending_pointer && !g_dirty && !animating && !zoom && !intro_running &&
+       !intro_pending && !g_power_menu && !g_fullscreen && !capture_window &&
+       g_active && !strcmp(g_active->id,"wave")) {
+        Canvas app=g_screen;
+        app.ox=client_x();app.oy=client_y();
+        canvas_clip(&app,app.ox,app.oy,wm_client_width(),wm_client_height());
+        /* Restore even the part of the cursor outside the video before
+         * taking the next cursor snapshot, including clipped corner pixels. */
+        for(int i=0;i<saved_h;i++)
+            memcpy(g_screen.px+(size_t)(saved_y+i)*g_screen.w+saved_x,under_cursor[i],saved_w*4);
+        if(wave_paint_damage(&app,damage)) {
+            damage[1]=(GuiDamage){0};
+            damaged=1;
+            draw_cursor();
+            return 1;
+        }
+    }
+    gui_shadow_restore();
+    if(pending_pointer && !g_dirty && !animating && !zoom && !intro_running &&
+       !intro_pending && !g_active && !g_power_menu && saved_h) {
+        damage[0]=(GuiDamage){saved_x,saved_y,saved_w,saved_h};
+        for(int i=0;i<saved_h;i++)
+            memcpy(g_screen.px+(size_t)(saved_y+i)*g_screen.w+saved_x,under_cursor[i],saved_w*4);
+        draw_cursor();
+        damage[1]=(GuiDamage){saved_x,saved_y,saved_w,saved_h};
+        damaged=2;
+        pending_pointer=0;
+        return 1;
+    }
+    pending_pointer=0;
     motion_step(now_ms);
     if(capture_window) {
         for(int y=0;y<g_screen.h;y++) wall_row(g_screen.px+(size_t)y*g_screen.w,y,0,g_screen.w);

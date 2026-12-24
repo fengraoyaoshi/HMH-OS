@@ -1,111 +1,131 @@
 # HMH OS
 
-**A small Linux desktop for older x86-64 PCs, drawn in C.** The CPU paints the wallpaper, glass panels, text and window transitions. Linux puts the pixels on screen through DRM/KMS or the framebuffer. The desktop runs without X11 or a Wayland compositor.
+**A small x86-64 Linux desktop with a software renderer and a browser built for it.** Open the compass, press Space and follow a water drop from the left channel to the right. The page, the subtitles, the video controls and the translucent window all end up in the same pixel buffer.
 
-[![Desktop preview](https://github.com/fengraoyaoshi/HMH-OS/actions/workflows/preview.yml/badge.svg)](https://github.com/fengraoyaoshi/HMH-OS/actions/workflows/preview.yml) · [Try it](#try-it-on-linux) · [Architecture](docs/architecture-en.md) · [Memory measurements](docs/measurements.md) · [MITNC-1.0](LICENSE) · [中文概要](#中文概要)
+[![Desktop preview](https://github.com/fengraoyaoshi/HMH-OS/actions/workflows/preview.yml/badge.svg)](https://github.com/fengraoyaoshi/HMH-OS/actions/workflows/preview.yml) · [20-second tour](docs/tour.mp4) · [Run it](#try-it-on-linux) · [Wave internals](docs/wave.md) · [Measurements](docs/performance.md) · [License](LICENSE) · [中文概要](#中文概要)
 
-![HMH OS running in QEMU at 1024 by 768, with a two-row app grid, a large clock and a floating Dock](docs/qemu.png)
+![Wave Studio playing an H.264 calibration movie with WebVTT subtitles, an HTML button and a JavaScript time display in QEMU](docs/wave.png)
 
-How much of a desktop can you build with a pixel buffer, a Linux input loop and a handful of C callbacks? HMH OS explores that question on hardware where every full-screen copy matters. At 1280 × 800, one extra 32-bit image costs 4,096,000 bytes. Restoring just the four rounded corners of a window takes 3,600 bytes.
+[Watch the desktop recording](docs/tour.mp4) (1.2 MB). The video follows a click on the Dock into a scripted player, a subtitle change, fullscreen playback and an illustrated article.
 
-The **public preview** gives you two ways to explore the same renderer. Generate images on a Linux host to experiment with the code, or boot an isolated QEMU guest to test input, display modes and the desktop itself.
+HMH OS is an experiment in how far a CPU-rendered desktop can go on a small machine. The desktop reads Linux input events, draws glass panels, text and animation in C, and presents through DRM/KMS or fbdev. Fourteen hand-written x86-64 SSE2 routines handle the most repetitive work. A C path runs the same tests.
+
+**Wave** is the built-in browser. Its HTML reader, CSS cascade, layout, paint, event bridge, media controls, playlist readers and playback scheduler live in this repository. It uses QuickJS for JavaScript, libcurl for HTTP and TLS, FFmpeg libraries and dav1d for multimedia, and ALSA for sound. It runs without Chromium, WebKit, X11 or a Wayland compositor.
+
+| A question you can test | Where to start |
+| --- | --- |
+| Can I draw the desktop without booting Linux in a VM? | `make check desktop-test` produces two snapshots and a 206-frame replay. |
+| Do the assembly loops change the result? | [Compare the C and SSE2 runs](docs/performance.md#reproduce-the-tests) and check the complete frame trace. |
+| Can a page control a real movie? | [Wave Studio](assets/wave/studio.html) uses HTML, CSS, JavaScript and two caption tracks. |
+| How do pages share a small memory budget? | [Sleeping tabs](gui/wave_tabs.inc) keep navigation state. Only the foreground page owns a live document and player. |
+| How much of the web works? | See the [compatibility table](docs/wave.md#compatibility). This is an experimental engine for simple pages, local applications and clear media. |
 
 ## Try it on Linux
 
-On an x86-64 Debian or Ubuntu host, install the build tools and render two frames. This path needs no VM, display server or administrator privileges after package installation.
+On an x86-64 Debian or Ubuntu host, start with the renderer. These tests run without a display server or VM.
 
 ```sh
 sudo apt install git build-essential python3 libjpeg-dev
 git clone https://github.com/fengraoyaoshi/HMH-OS.git
 cd HMH-OS
-make check
+make check desktop-test
 ```
 
-Look for `Desktop and clock render checks passed`. Open `build/home.ppm` and `build/clock.ppm` in a PPM viewer. The test checks the image headers, payload sizes and pixel variation, then verifies that the two frames differ. It runs on every push and pull request.
-
-To render a different app or language, reuse the same executable.
+Open `build/home.ppm` and `build/clock.ppm`. The tests also exercise HTML and CSS, caption parsing, color conversion, audio gain, orientation, scanout and the cross-process frame queue. The host executable draws snapshots and exits. The Wi-Fi and Bluetooth checks use temporary files and a fake command launcher.
 
 ```sh
 ./build/gui-host --app calendar --lang en --w 1024 --h 768 --out build --snap calendar
 ./build/gui-host --app none --lang zh --w 1280 --h 800 --out build --snap desktop-zh
+make bench
 ```
 
-The host harness writes snapshots and exits. For an interactive desktop, use the guest below.
+![HMH desktop with eight app icons, a clock and a floating Dock running on a 1024 by 768 display in QEMU](docs/qemu.png)
 
 ## Boot the QEMU demo
 
-You supply a **static x86-64 BusyBox** and a **Linux kernel** with initramfs, framebuffer, evdev and serial support built in. The [reference configuration](configs/linux-6.12.119.config) comes from Linux 6.12.119. The build also needs a C toolchain, static libjpeg, Python 3, cpio and gzip.
+Use an x86-64 Linux kernel with built-in initramfs, devtmpfs, evdev, framebuffer and serial support. [The reference config](configs/linux-6.12.119.config) is for Linux 6.12.119. Supply a static BusyBox with `init`, `sh`, `mount` and `--install -s`. The media demo also needs audio, networking, memfd and seccomp filter support in the kernel.
 
-On Alpine Linux 3.22 x86-64, the build dependencies and emulator can be installed with the following command.
-
-```sh
-apk add build-base linux-headers libjpeg-turbo-dev libjpeg-turbo-static python3 cpio gzip busybox-static qemu-system-x86_64
-apk info -L busybox-static
-```
-
-Substitute your local paths. BusyBox must include `sh`, `init`, `mount` and support for `--install -s`.
+The following guest packaging commands target **Alpine Linux 3.22 x86-64**. Substitute your actual kernel and BusyBox paths. Use `apk info -L busybox-static` to find the executable.
 
 ```sh
-make run BUSYBOX=/path/to/static-busybox KERNEL=/path/to/bzImage
+apk add build-base linux-headers libjpeg-turbo-dev libjpeg-turbo-static \
+  python3 cpio gzip busybox-static qemu-system-x86_64
+export BUSYBOX=/path/to/busybox.static KERNEL=/path/to/bzImage
+make run
 ```
 
-The build packs `build/rootfs.cpio.gz` and starts QEMU with 256 MiB of RAM. To build the archive alone, run `make initramfs BUSYBOX=/path/to/static-busybox`.
+`make run` starts a desktop-only guest with 256 MiB of RAM, no network and no media workers. `make initramfs` just packages `build/rootfs.cpio.gz`. Use the next build for video, audio and JavaScript.
 
-> **Keep the guest isolated.** The demo runs as root and offers an unauthenticated serial shell. The default command attaches no network interface or host disk. Files in the guest disappear on reboot.
+### Build the media edition
 
-Click **Clock** on the Dock, move the pointer across the other icons, then close the window. The same interaction is traced in [One click, one frame](docs/architecture-en.md).
+```sh
+apk add nasm xz zlib-dev curl curl-dev ca-certificates alsa-lib-dev dav1d-dev pkgconf
+make wave-deps
+make -j3 check desktop-test browser-test paint-test
+make media-initramfs
+make run-media
+```
 
-![Clock in the public QEMU guest, showing the analog dial and digital clock side by side](docs/clock.png)
+`make wave-deps` verifies pinned FFmpeg and QuickJS archives and builds them in `build/deps`. Set `WAVE_SOURCE_CACHE` to a directory containing the two archives for an offline build. Use separate invocations for dependency setup and the targets that link those libraries. Both packaging targets write the same archive name.
 
-## How the desktop works
+`make run-media` attaches a virtual NIC behind QEMU user networking, starts DHCP and records the guest's output-only HDA device to **`build/output.wav`** at 48 kHz. For live speakers, replace the WAV backend in the [QEMU command](Makefile) with a playback backend available on your host, keeping `id=wave`. The public guest uses RAM for storage.
 
-| Question | Implementation |
+> **Use a disposable VM.** The preview has a privileged desktop and an unauthenticated serial shell. Keep personal disks detached. Use trusted content and avoid credentials. The worker restrictions are experimental.
+
+### Open your own clip offline
+
+After `make media-initramfs`, run the included Python 3.10+ launcher with your kernel. It starts Wave directly in a 384 MiB QEMU guest, with no network. Supply just a video, an audio file or a picture. The second command also supplies subtitles.
+
+```sh
+python3 scripts/wave-vm.py --kernel "$KERNEL" path/to/movie.mp4
+python3 scripts/wave-vm.py --kernel "$KERNEL" assets/wave/ripple.mp4 --captions assets/wave/ripple.srt
+```
+
+The launcher copies only the selected inputs into a temporary directory. QEMU presents that directory as a read-only virtual FAT volume. The guest mounts it with `nodev,nosuid,noexec`. Input size is limited to 480 MiB for this convenience feature. The normal data volume on a provisioned development disk is independent of this limit. Keep the input trusted.
+
+For a windowless regression test, `make guest-test` boots the media guest twice. It plays the calibration movie through the home page and through the read-only volume. The test checks changes inside the video rectangle and the order, separation and spacing of all three stereo events. The frames, virtual HDA recording and JSON reports remain in `build/guest-tests/`.
+
+### Try these three pages
+
+1. Open **Wave** on the Dock. Press **Space** to play the six-second MP4. Use **I** to compare decoded and painted frames and check audio underruns, **F** for fullscreen and **A** to cycle audio devices. Click **1x** for playback speeds from 0.5× to 2×.
+2. Open **Studio**. Click **Play**, **Jump to 3s** and **Mute**. Press **V** to switch between English WebVTT and Chinese SubRip captions. Each change goes through the same player as ordinary pages.
+3. Open **Field notes** and find `harbor` with **Ctrl+F**. Try **Ctrl+T**, then **Ctrl+Tab** to switch back. **Audio lab** uses a Canvas 2D timeline driven by a real Opus track.
+
+![Field notes, a local article with a vector harbor illustration and responsive type laid out by Wave](docs/field.png)
+
+## Read the implementation
+
+| Layer | Useful entry points |
 | --- | --- |
-| How does a click reach an app? | [Linux input](gui/main_linux.c) maps the pointer to logical coordinates. The [window manager](gui/gui.c) resolves the hit and dispatches callbacks to one active app. |
-| Where does the glass effect come from? | [The lens routine](gui/liquid.inc) offsets samples from a small blurred wallpaper and adds edge highlights. |
-| Why can the Dock reverse direction smoothly? | [The animation code](gui/motion.inc) preserves spring velocity when the hover target changes. Window transitions reuse snapshots until the animation finishes. |
-| How does text stay small? | [The font generator](scripts/make-shell-type.py) packs coverage masks ahead of time. The [default CJK subset](scripts/builtin-cjk.py) covers the interface. |
-| What happens on a 16-bit display? | [The presentation path](gui/main_linux.c) converts the 32-bit canvas to RGB565 while respecting the device’s row stride. |
+| Input, scene and motion | [One click, one frame](docs/architecture-en.md) · [Linux backend](gui/main_linux.c) · [Springs and snapshots](gui/motion.inc) |
+| Pixels and presentation | [C reference loops](gui/pixels.c) · [SSE2](gui/rows_x86.S) · [Per-buffer damage](gui/scanout.c) |
+| Web documents | [HTML](gui/wave_html.c) · [CSS](gui/wave_css.c) · [Layout](gui/wave_layout.c) · [Paint](gui/wave_paint.c) · [SVG](gui/wave_svg.c) |
+| Scripted pages | [DOM adapter](js/dom.js) · [Worker](js/main.c) · [Event bridge](gui/wave_events.inc) · [Canvas](gui/wave_canvas.c) |
+| Streaming | [HTTP and AVIO](media/input.c) · [HLS](media/playlist.c) · [DASH](media/dash.inc) · [A/V clock](media/player.c) · [ALSA](media/audio.c) |
+| Testing | [Replays and memory](docs/performance.md) · [Browser integration](tests/wave_ui.c) · [Loopback streaming server](tests/http_fixture.py) |
 
-[Read the architecture guide](docs/architecture-en.md) for the event loop, animation equations, buffer lifetimes and display fallback paths.
+## What the measurements mean
 
-## What fits in memory?
+A separate development image fits the kernel, drivers, firmware, desktop, browser and media runtime in **94 MiB (98,566,144 bytes)**. Its compact layout keeps the system filesystem on disk. Across [three BIOS boots](docs/wave-memory.csv) with 96 MiB and 1024 × 768 RGB565 output, the median was **23.96 MiB** at idle and **37.26 MiB** while playing the bundled 640 × 360 MP4.
 
-In three cold boots of the **public preview**, the median idle memory estimate was **30.52 MB** (28.25–32.91 MB). Each QEMU guest had 256 MiB of RAM and a 1024 × 768, 16-bit framebuffer. We sampled five seconds after the first render log and calculated the difference between Linux’s `MemTotal` and `MemAvailable`. The GUI process itself reported a median resident size of 4,888 KiB.
+Those numbers use `MemTotal − MemAvailable` and exclude memory already reserved before Linux reports `MemTotal`. The VM still needs additional physical memory to boot. The public preview unpacks into RAM, so its readings differ. Higher resolutions, GPU buffers and larger pages can exceed 40 MiB. [Read the test conditions and limitations](docs/performance.md).
 
-The **development disk** uses a separate read-only system partition. That image occupies 94 MiB (98.57 MB) and one UEFI run reported 34.65 MB at idle. The public demo keeps its root filesystem in RAM. These figures describe different builds, and neither establishes a minimum RAM requirement.
+This repository contains the desktop, Wave, test assets, a reference kernel configuration and a minimal guest packager. The development disk, firmware, kernel binary and USB provisioning tools are separate. Older hardware still needs a working display path. A virtual CPU test cannot establish physical GPU, Wi-Fi or audio compatibility.
 
-[See raw readings, units and the reproduction procedure](docs/measurements.md).
+## Contribute
 
-<details>
-<summary>Development build screenshot · power menu and glass controls</summary>
-
-![The development build with a translucent power panel and separate Shut down, Reboot and Cancel controls](docs/desktop.png)
-
-</details>
-
-## What ships today
-
-The preview includes the desktop, clock, calendar, file manager, reader and settings UI. The host preview uses simulated file data. The guest uses its temporary filesystem.
-
-The repository also contains client code for Web, Wi-Fi and Bluetooth. Chromium, wireless firmware, companion services, the full manual and the persistent disk installer are outside this preview. A visible icon alone does not establish that its external runtime is present.
-
-## Help test older PCs
-
-The most useful reports include the display backend, resolution, color depth and exact steps. A working configuration is as useful as a failure. We are especially interested in color banding on RGB565 displays and pointer alignment when the logical and physical resolutions differ.
-
-[Report a hardware result](https://github.com/fengraoyaoshi/HMH-OS/issues/new?template=hardware.md) · [Try a small experiment](CONTRIBUTING.md) · [Browse the source](gui/)
+[Report a hardware result](https://github.com/fengraoyaoshi/HMH-OS/issues/new?template=hardware.md) or share a minimal HTML page that exposes a rendering issue. Include the build, resolution, color depth and expected result. The [contribution guide](CONTRIBUTING.md) lists small reproducible experiments.
 
 ## License
 
-Original HMH OS material is available under [MIT + NO CLAUDE (MITNC-1.0)](LICENSE). The license excludes specific parties. This is a source-available project. [Third-party components](THIRD_PARTY.md) retain their own licenses.
-
----
+Original HMH code uses [MITNC-1.0](LICENSE) with the **No Claude** condition. This custom source-available license differs from standard MIT. Third-party code, fonts and libraries retain [their respective terms](THIRD_PARTY.md).
 
 ## 中文概要
 
-HMH OS 是为老款 x86-64 电脑设计的轻量 Linux 桌面实验。界面由 C 语言软件渲染，通过 DRM/KMS 或 framebuffer 显示。运行 `make check` 可以生成桌面与时钟截图，准备好静态 BusyBox 和 Linux 内核后，还可以用 `make run` 启动 QEMU 体验版。
+HMH OS 是面向 x86-64 电脑的实验性 Linux 桌面。窗口、玻璃效果、文字和动画通过 CPU 绘制，14 个 SSE2 汇编函数加速像素、音频和视频处理。Wave 自研网页解析、布局、绘制和音视频调度，使用 QuickJS、FFmpeg、dav1d、libcurl 和 ALSA。
 
-公开版在 256 MiB 内存、1024 × 768 分辨率的 QEMU 中冷启动三次，桌面空闲内存估算中位数为 30.52 MB。它使用内存文件系统，重启后数据会丢失，未打包 Chromium、无线固件和完整安装器。94 MiB 磁盘镜像和 34.65 MB 空闲读数来自另一套开发版。欢迎提交老电脑实测记录。
+运行 `make check desktop-test` 可以先看桌面。完整网页和音视频体验请按上面的 Alpine 步骤构建 `make run-media`。也可用 `python3 scripts/wave-vm.py --kernel "$KERNEL" 视频.mp4` 离线试播自己的文件。按空格播放，I 查看帧数，F 全屏，C 开关字幕，V 换字幕轨。网络演示只适合可信内容，当前不支持 DRM、MSE、WebRTC、WebGL 或云原神。
 
-[中文架构详解](docs/architecture.md) · [中文测量说明](docs/measurements-zh.md) · [反馈硬件兼容性](https://github.com/fengraoyaoshi/HMH-OS/issues/new?template=hardware.md)
+94 MiB 是独立开发磁盘的总大小。公开仓库提供源码和最小启动包构建脚本，内核与固件需自行准备。96 MiB BIOS 虚拟机三次启动的桌面占用中位数为 23.96 MiB，播放短片为 37.26 MiB。内核预留另计，40 MiB 不能视作启动要求或全部场景的占用上限。
+
+[中文桌面架构](docs/architecture.md) · [浏览器设计](docs/wave.md) · [性能与内存实测](docs/performance.md) · [硬件反馈](.github/ISSUE_TEMPLATE/hardware.md)
