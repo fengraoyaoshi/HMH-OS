@@ -26,7 +26,7 @@ build/hmh-gui: gui/main_linux.c $(SRC) $(HEADERS) Makefile build/.graphics
 	mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(PIXEL_FLAGS) -static -Igui -o $@ $< $(SRC) $(LIBS)
 
-check: preview pixels-test doc-test gain-test tempo-test captions-test orient-test scan-test queue-test radio-test clock-test
+check: preview input-test pixels-test doc-test gain-test tempo-test captions-test orient-test scan-test queue-test radio-test clock-test
 	./build/gui-host --app clock --w 1024 --h 640 --out build --snap clock
 	python3 scripts/check.py
 
@@ -56,7 +56,10 @@ build/replay: tests/desktop.c $(SRC) $(HEADERS) Makefile build/.graphics
 	mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(PIXEL_FLAGS) -DHMH_HOST -Igui -o $@ $< $(SRC) $(LIBS)
 
-desktop-test: build/replay gui/cjk16.bin
+desktop-test: build/replay gui/cjk16.bin build/display-test build/settings-test
+	TZ=UTC ./build/settings-test 640 480
+	TZ=UTC ./build/settings-test 1024 640
+	TZ=UTC ./build/display-test
 	TZ=UTC ./build/replay > build/replay.txt
 
 # The UI remains a static executable. Only the disposable helper uses shared
@@ -236,3 +239,20 @@ build/clock-test: tests/play_clock.c media/play_clock.h Makefile
 
 clock-test: build/clock-test
 	./build/clock-test
+
+.PHONY: input-test
+build/input-test: tests/input.c gui/linux_input.inc gui/gui.h Makefile
+	mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wall -UNDEBUG -Igui -o $@ $<
+
+input-test: build/input-test
+	./build/input-test
+
+
+build/display-test: tests/display.c $(SRC) $(HEADERS) Makefile build/.graphics
+	mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(PIXEL_FLAGS) -DHMH_HOST -Igui -o $@ $< $(SRC) $(LIBS)
+
+build/settings-test: tests/settings.c $(SRC) $(HEADERS) Makefile build/.graphics
+	mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(PIXEL_FLAGS) -DHMH_HOST -Igui -o $@ $< $(SRC) $(LIBS)

@@ -158,6 +158,11 @@ void wm_open_arg(const char *app_id, const char *arg); /* open with a hint (e.g.
 void wm_set_fullscreen(int on);    /* borderless, taskbar hidden */
 int  wm_fullscreen(void);
 const char *wm_launch_arg(void);   /* the hint passed to wm_open_arg, or "" */
+enum { GLASS_BASE, GLASS_SHELL, GLASS_CARD, GLASS_ACTION };
+void wm_glass(Canvas *c,int x,int y,int w,int h,int radius,unsigned tone,int opacity,int style);
+unsigned wm_wall_sample(int u,int v,int soft);
+unsigned wm_frame_ms(void);
+void wm_next_frame(void);
 void wm_invalidate(void);          /* request a redraw              */
 void wm_open(const char *app_id);  /* switch to another app         */
 
@@ -165,7 +170,9 @@ void wm_open(const char *app_id);  /* switch to another app         */
 const char *sys_hostname(void);
 int  sys_uptime_seconds(void);
 int  sys_input_ready(void);        /* keyboard/mouse devices found */
-void gui_set_input(int has_keyboard, int has_mouse);
+void gui_set_input(int keyboards, int pointers);
+void gui_mouse_keys(int enabled);
+void gui_pointer_report(void);
 void sys_now(int *year, int *mon, int *day, int *hour, int *min, int *sec, int *wday);
 
 /* ---------------------------------------------------------------- */
@@ -235,7 +242,9 @@ void lang_save(void);              /* persist the choice to /data/hmh/lang */
 #define DISP_1080P  2
 #define DISP_1440P  3
 #define DISP_NATIVE 4
-#define DISP_PRESETS 5
+#define DISP_AUTO   5
+#define DISP_PRESETS 6
+void disp_geometry(int mode,int pw,int ph,int *w,int *h);
 
 int  disp_mode(void);
 void disp_set_mode(int m);

@@ -55,7 +55,7 @@ A client draws at logical coordinates starting at (0, 0). The canvas adds its or
 
 ## When does a frame happen?
 
-The Linux loop uses `poll` to wait for input. Ordinary desktop waits are bounded at 120 ms and the normal tick threshold is 250 ms. During an animation, the next drawing deadline shortens that wait. An active Web client gets a shorter tick interval so network processing can continue while the pointer is still.
+The Linux loop uses `poll` to wait for input. The normal desktop tick interval is 250 ms. A tick advances client timers. A changed minute, a dirty client or an explicit invalidation requests a repaint. Linux watches the input directory for hotplug events and falls back to a one-second rescan when the watch is unavailable. During an animation, the next drawing deadline shortens that wait. An active Web client gets a shorter tick interval so network processing can continue while the pointer is still.
 
 At a nominal 60 Hz, integer division gives a 16 ms interval. If drawing and waiting for a page flip already took 11 ms, the remaining budget is about 5 ms. A missed deadline can reduce the wait to zero. The loop submits pixels only when `gui_frame` reports a new frame. This scheduling policy sets a target. Actual delivery depends on display synchronization, drawing cost and memory bandwidth.
 
@@ -71,11 +71,11 @@ x_next = target + d_next
 
 When the pointer moves away halfway through a lift, the target changes but the old velocity carries over. A step is capped at 50 ms to limit jumps after stalls. The spring snaps to rest when the absolute position error drops below 0.003 and absolute speed falls below 0.07. Repeated long stalls therefore stretch the motion in wall-clock time.
 
-Opening uses a 300 ms quartic ease-out. Closing uses a 235 ms cubic smoothstep. Desktop icons appear over 340 ms with a 24 ms offset per grid step. During a window transition the client can retain its normal layout while the compositor scales a snapshot. After the transition, the temporary pixel buffer is released.
+Opening takes 268 ms with a short acceleration and a longer deceleration. Closing uses a 212 ms cubic smoothstep. The [Settings sidebar](../gui/settings_view.inc) retargets its 205 ms transition from the current interpolated position. It requests another frame only while a transition or press animation is active. Desktop icons appear over 340 ms with a 24 ms offset per grid step. During a window transition the client can retain its normal layout while the compositor scales a snapshot. After the transition, the temporary pixel buffer is released.
 
 ## Where the glass comes from
 
-The wallpaper is generated procedurally on a half-resolution grid. A smaller blurred copy supplies background samples. [The lens routine](../gui/liquid.inc) estimates a rounded rectangle’s edge normal, offsets samples near the perimeter, then blends highlights and shading. This approximation avoids reblurring a full desktop per frame. It cannot reproduce arbitrary live content behind each overlapping surface.
+The wallpaper is generated procedurally on a half-resolution grid. A blurred copy at one quarter of each dimension supplies background samples. [wm_glass](../gui/liquid.inc) interpolates the flat interior in four-pixel spans. Within a band up to ten pixels wide it estimates the rounded edge normal, shifts samples along that normal and blends in detail from the sharper wallpaper. The squared falloff brings the displacement to zero at the inner edge of the band. This approximation avoids reblurring a full desktop per frame. It cannot reproduce arbitrary live content behind each overlapping surface.
 
 [Font generation](../scripts/make-shell-type.py) packs antialiased glyph masks ahead of time. Ordinary UI text uses fixed cells and 4-bit coverage. Desktop labels use individual glyph advances. The default build includes a subset of Chinese glyphs. A separate Unifont conversion script can extend coverage locally.
 

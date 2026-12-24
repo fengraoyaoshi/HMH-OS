@@ -24,6 +24,7 @@
 #include <poll.h>
 #include <stdlib.h>
 #include <sys/ioctl.h>
+#include <sys/inotify.h>
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
@@ -222,9 +223,6 @@ typedef char drm_abi_check_vblank[(sizeof(struct drm_event_vblank) == 32) ? 1 : 
 #include <stdint.h>
 #endif /* !HMH_HOST */
 
-#define MAX_FDS 8
-
-static int g_kbd = -1, g_mouse = -1;
 
 /* ---------------------------------------------------------------- */
 /* key map (US layout)                                               */
@@ -270,91 +268,6 @@ static int translate_key(int code, int shift)
     return 0;
 }
 
-/* ---------------------------------------------------------------- */
-/* device discovery                                                  */
-/* ---------------------------------------------------------------- */
-static int g_abs_x, g_abs_y;
-static int g_abs_max_x = 32767, g_abs_max_y = 32767;
-static int g_mouse_abs;
-
-/* capability check on an open evdev fd */
-static int has_cap(int fd, unsigned long ev_type, int code)
-{
-    unsigned long bits[(KEY_MAX / (8 * sizeof(unsigned long))) + 2];
-    memset(bits, 0, sizeof bits);
-    if (ioctl(fd, EVIOCGBIT(ev_type, sizeof bits), bits) < 0) return 0;
-    return (bits[code / (int)(8 * sizeof(unsigned long))] >>
-            (code % (int)(8 * sizeof(unsigned long)))) & 1UL;
-}
-
-/* open a pointer and remember whether it reports absolute coordinates */
-static int open_pointer(const char *path, int *is_abs)
-{
-    int fd = open(path, O_RDONLY | O_NONBLOCK);
-    if (fd < 0) return -1;
-    struct input_absinfo ai;
-    *is_abs = 0;
-    if (ioctl(fd, EVIOCGABS(ABS_X), &ai) == 0 && ai.maximum > ai.minimum) {
-        *is_abs = 1;
-        g_abs_max_x = ai.maximum;
-        if (ioctl(fd, EVIOCGABS(ABS_Y), &ai) == 0 && ai.maximum > ai.minimum)
-            g_abs_max_y = ai.maximum;
-    }
-    return fd;
-}
-
-/* Scan /dev/input and fill in whatever is still missing.  Called again from
-   the main loop, because USB devices (tablets) enumerate later than the PS/2
-   keyboard and would otherwise be missed at startup. */
-static void find_inputs(void)
-{
-    int kbd = -1, abs_fd = -1, rel_fd = -1;
-    DIR *d = opendir("/dev/input");
-    struct dirent *de;
-
-    if (!d) return;
-    while ((de = readdir(d))) {
-        if (strncmp(de->d_name, "event", 5) != 0) continue;
-        char path[128];
-        snprintf(path, sizeof path, "/dev/input/%s", de->d_name);
-
-        int fd = open(path, O_RDONLY | O_NONBLOCK);
-        if (fd < 0) continue;
-        int is_keyboard = has_cap(fd, EV_KEY, KEY_A) && has_cap(fd, EV_KEY, KEY_SPACE);
-        int is_pointer  = has_cap(fd, EV_KEY, BTN_LEFT);
-        close(fd);
-
-        if (is_keyboard && kbd == -1) {
-            kbd = open(path, O_RDONLY | O_NONBLOCK);
-        } else if (is_pointer) {
-            int is_abs = 0;
-            int p = open_pointer(path, &is_abs);
-            if (p < 0) continue;
-            if (is_abs) {
-                if (abs_fd < 0) abs_fd = p; else close(p);
-            } else {
-                if (rel_fd < 0) rel_fd = p; else close(p);
-            }
-        }
-    }
-    closedir(d);
-
-    if (kbd >= 0) {
-        if (g_kbd < 0) g_kbd = kbd; else close(kbd);
-    }
-    if (abs_fd >= 0) {
-        if (g_mouse < 0 || !g_mouse_abs) {
-            if (g_mouse >= 0) close(g_mouse);
-            g_mouse = abs_fd;
-            g_mouse_abs = 1;
-        } else {
-            close(abs_fd);
-        }
-    } else if (rel_fd >= 0) {
-        if (g_mouse < 0) { g_mouse = rel_fd; g_mouse_abs = 0; }
-        else close(rel_fd);
-    }
-}
 /* ---------------------------------------------------------------- */
 /* drawing straight into the framebuffer                             */
 /* ---------------------------------------------------------------- */
@@ -550,20 +463,6 @@ static int drm_setcrtc(unsigned int fb_id, const struct drm_mode_modeinfo *mode)
     return ioctl(g_drm.fd, DRM_IOCTL_MODE_SETCRTC, &set) == 0;
 }
 
-/* a connector mode that is exactly w x h, preferred one first; -1 if none */
-static int drm_pick_mode(int w, int h)
-{
-    int best = -1;
-
-    for (int i = 0; i < g_drm.nmodes; i++) {
-        const struct drm_mode_modeinfo *m = &g_drm.modes[i];
-        if ((int)m->hdisplay != w || (int)m->vdisplay != h) continue;
-        if (m->type & DRM_MODE_TYPE_PREFERRED) return i;
-        if (best < 0) best = i;
-    }
-    return best;
-}
-
 static void drm_swap(void)
 {
     g_drm.cur ^= 1;
@@ -605,42 +504,6 @@ static int drm_apply_mode(int idx, const char **err)
     g_fb_bpp = 32;
     g_fb_line = (size_t)g_drm.buf[1].pitch;
     g_fb_stride = (int)(g_fb_line / 4);
-    return 1;
-}
-
-/* choose the DRM mode for the wanted render size; a 1:1 scanout is ideal,
-   when the panel has no such mode the current one stays and we scale */
-static int drm_configure(int want_w, int want_h)
-{
-    const char *err = NULL;
-    int idx;
-
-    if (!g_drm_active) return 0;
-
-    if (want_w != g_drm.mode_w || want_h != g_drm.mode_h) {
-        idx = drm_pick_mode(want_w, want_h);
-        if (idx < 0) {
-            /* not a mode of this panel: keep it and scale as before */
-            g_fb = g_drm.buf[g_drm.cur].map;
-            g_fb_line = (size_t)g_drm.buf[g_drm.cur].pitch;
-            g_fb_stride = (int)(g_fb_line / 4);
-            return 1;
-        }
-        if (!drm_apply_mode(idx, &err)) {
-            gui_log("gui: drm mode %dx%d unavailable: %s\n",
-                    want_w, want_h, err ? err : "unknown error");
-            g_fb = g_drm.buf[g_drm.cur].map;
-            g_fb_line = (size_t)g_drm.buf[g_drm.cur].pitch;
-            g_fb_stride = (int)(g_fb_line / 4);
-            return 0;
-        }
-        gui_log("gui: drm mode %dx%d pitch=%u\n",
-                g_drm.mode_w, g_drm.mode_h, g_drm.buf[g_drm.cur].pitch);
-    } else {
-        g_fb = g_drm.buf[g_drm.cur].map;
-        g_fb_line = (size_t)g_drm.buf[g_drm.cur].pitch;
-        g_fb_stride = (int)(g_fb_line / 4);
-    }
     return 1;
 }
 
@@ -696,9 +559,11 @@ static void drm_flip(void)
         g_drm.flip_broken = 1;
     }
 
-    /* no flip events on this driver: a blocking modeset still shows the frame */
-    if (drm_setcrtc(g_drm.buf[g_drm.cur].fb_id, &g_drm.mode) && !g_direct)
-        drm_swap();
+    /* Pin one known front buffer on drivers without flip events. Avoid
+       modesetting on every mouse movement. Retry only if it did not stick. */
+    if(g_drm.flip_broken==1 &&
+       drm_setcrtc(g_drm.buf[g_drm.cur].fb_id,&g_drm.mode))
+        g_drm.flip_broken=2;
 }
 
 /* black out the letterbox bars in both buffers (settings changed) */
@@ -961,7 +826,6 @@ fail:
 #else  /* HMH_HOST: the preview harness has no KMS */
 static int g_drm_active;
 static int drm_open(void) { return 0; }
-static int drm_configure(int want_w, int want_h) { (void)want_w; (void)want_h; return 0; }
 static void drm_flip(void) { }
 static void drm_clear_bars(void) { }
 #endif
@@ -996,30 +860,17 @@ static int display_setup(void)
     g_lw = lw;
     g_lh = lh;
 
-    /* with DRM, program a mode that matches the render size when the panel
-       has one (then present is a straight copy); otherwise scale as before */
-    if (g_drm_active) drm_configure(lw, lh);
-
+    /* The panel stays at its preferred mode. Only change the layout
+       and source buffer, never reset a display link for a UI preset. */
     /* Compose in RAM even for native fbdev. A race between scanout and
        clearing the desktop used to expose the wallpaper between Web frames. */
     g_direct = 0;
     {
-        /* contain: dst_w = min(panel_w, panel_h * lw / lh), dst_h = dst_w * lh / lw */
-        {
-            int by_width_h = (int)((long)g_fb_w * lh / lw);
-            if (by_width_h <= g_fb_h) {
-                g_dst_w = g_fb_w;
-                g_dst_h = by_width_h;
-            } else {
-                g_dst_h = g_fb_h;
-                g_dst_w = (int)((long)g_fb_h * lw / lh);
-            }
-        }
-        if (g_dst_w > g_fb_w) g_dst_w = g_fb_w;
-        if (g_dst_h > g_fb_h) g_dst_h = g_fb_h;
-        g_dst_x = (g_fb_w - g_dst_w) / 2;
-        g_dst_y = (g_fb_h - g_dst_h) / 2;
-
+        /* Both dimensions came from the same physical aspect ratio.
+         * Fill the last row/column even on odd and fractional sizes. */
+        g_dst_x=g_dst_y=0;
+        g_dst_w=g_fb_w;
+        g_dst_h=g_fb_h;
         render_bytes=(size_t)lw*lh*sizeof(unsigned int);
         g_render=mmap(NULL,render_bytes,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
         if(g_render==MAP_FAILED) g_render=NULL;
@@ -1104,6 +955,8 @@ static void ptr_map(int *x, int *y)
     *x = lx;
     *y = ly;
 }
+
+#include "linux_input.inc"
 
 /* copy (+ scale / colour convert) the logical surface onto the framebuffer
    (or the current DRM buffer), then show it */
@@ -1306,17 +1159,13 @@ int main(int argc, char **argv)
         gui_log("gui: backend=fbdev\n");
     }
 
-    find_inputs();
-    if (g_kbd < 0) fprintf(stderr, "hmh-gui: no keyboard found, continuing\n");
-    if (g_mouse < 0) fprintf(stderr, "hmh-gui: no pointer found yet, will retry\n");
-    gui_set_input(g_kbd >= 0, g_mouse >= 0);
-    {
-        FILE *dbg = fopen("/dev/ttyS0", "w");
-        if (dbg) {
-            fprintf(dbg, "gui: kbd=%d mouse=%d abs=%d\n", g_kbd, g_mouse, g_mouse_abs);
-            fclose(dbg);
-        }
+    /* Watch first, then enumerate so a hotplug cannot fall in the gap. */
+    int watch=inotify_init1(IN_NONBLOCK|IN_CLOEXEC);
+    if(watch>=0 && inotify_add_watch(watch,"/dev/input",
+          IN_CREATE|IN_MOVED_TO|IN_ATTRIB|IN_DELETE_SELF|IN_MOVE_SELF)<0) {
+        close(watch); watch=-1;
     }
+    find_inputs();
 
     /* the display settings are loaded by gui_init(), so build the real render
        surface afterwards and hand it to the window manager */
@@ -1343,19 +1192,15 @@ int main(int argc, char **argv)
         for (;;) sleep(3600);
     }
 
-    int mx = g_fb_w / 2, my = g_fb_h / 2;
-    int shift = 0, ctrl = 0, alt = 0;
-    unsigned last_tick = 0;
-    unsigned last_scan = 0;
-    unsigned last_draw = 0;
-    int scans = 0;
-
+    unsigned last_tick=0,last_draw=0,last_scan=now_ms();
+    pointer_center(last_scan);
     for (;;) {
-        struct pollfd pfd[MAX_FDS];
-        int n = 0, kbd_i = -1, mouse_i = -1;
-        if (g_kbd >= 0)   { pfd[n].fd = g_kbd;   pfd[n].events = POLLIN; kbd_i = n++; }
-        if (g_mouse >= 0) { pfd[n].fd = g_mouse; pfd[n].events = POLLIN; mouse_i = n++; }
+        struct pollfd pfd[INPUT_LIMIT+2];
+        int n=input_count;
+        for(int j=0;j<n;j++) pfd[j]=(struct pollfd){.fd=inputs[j].fd,.events=POLLIN};
 
+        int input_n=n;
+        if(watch>=0) pfd[n++]=(struct pollfd){.fd=watch,.events=POLLIN};
         /* A completed video frame wakes the WM even between timer ticks. */
         int media_fd=wave_notification_fd();
         if(media_fd>=0) {
@@ -1368,7 +1213,8 @@ int main(int argc, char **argv)
         int web = gui_fast_tick();
         unsigned period = 1000u / (disp_hz() > 0 ? disp_hz() : 60);
         unsigned elapsed = now_ms() - last_tick;
-        int wait = web ? (elapsed >= period ? 0 : (int)(period - elapsed)) : 120;
+        unsigned tick_period=web?period:250u;
+        int wait=elapsed>=tick_period?0:(int)(tick_period-elapsed);
         if(gui_animating()) {
             unsigned age=now_ms()-last_draw;
             int next=age>=period?0:(int)(period-age);
@@ -1377,95 +1223,27 @@ int main(int argc, char **argv)
         int r = poll(pfd, (nfds_t)n, wait);
         unsigned t = now_ms();
         int frame_ready=r>0 && media_fd>=0 && (pfd[n-1].revents&POLLIN);
-        if(media_fd>=0) --n;  /* The input loop only consumes evdev records. */
-
-        /* USB devices enumerate after the GUI starts: keep looking for a while */
-        if (!g_mouse_abs && scans < 15 && (t - last_scan) > 700) {
-            last_scan = t;
-            scans++;
+        if(r>0) input_dispatch(pfd,input_n,t);
+        /* No periodic open/close of non-pointer HID nodes. Keep polling
+           as a fallback when the directory cannot be watched. */
+        if(r>0 && watch>=0 && pfd[input_n].revents) {
+            char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
+            ssize_t bytes=read(watch,buf,sizeof buf);
+            int lost=bytes<=0 && (bytes==0 || (errno!=EAGAIN && errno!=EINTR));
+            for(ssize_t off=0; off<bytes;) {
+                const struct inotify_event *ev=(const struct inotify_event *)(buf+off);
+                if(ev->mask&(IN_IGNORED|IN_DELETE_SELF|IN_MOVE_SELF)) lost=1;
+                off+=sizeof *ev+ev->len;
+            }
+            if(lost) {close(watch);watch=-1;}
             find_inputs();
-            if (g_mouse >= 0 && g_mouse_abs) {
-                gui_set_input(g_kbd >= 0, 1);
-                FILE *dbg = fopen("/dev/ttyS0", "w");
-                if (dbg) { fprintf(dbg, "gui: pointer attached (%d)\n", g_mouse); fclose(dbg); }
-            }
+            last_scan=t;
+        } else if(watch<0 && t-last_scan>=1000u) {
+            last_scan=t;
+            find_inputs();
         }
 
-        if (r > 0) {
-            struct input_event ev;
-            for (int i = 0; i < n; i++) {
-                if (!(pfd[i].revents & POLLIN)) continue;
-                while (read(pfd[i].fd, &ev, sizeof ev) == (ssize_t)sizeof ev) {
-                    Event e;
-                    memset(&e, 0, sizeof e);
-                    e.now_ms = t;
-
-                    if (i == kbd_i) {
-                        if (ev.type == EV_KEY) {
-                            if (ev.code == KEY_LEFTSHIFT || ev.code == KEY_RIGHTSHIFT) {
-                                shift = ev.value ? 1 : 0;
-                                continue;
-                            }
-                            if (ev.code == KEY_LEFTCTRL || ev.code == KEY_RIGHTCTRL) {
-                                ctrl = ev.value ? 1 : 0;
-                                continue;
-                            }
-                            if (ev.code == KEY_LEFTALT || ev.code == KEY_RIGHTALT) {
-                                alt = ev.value ? 1 : 0;
-                                continue;
-                            }
-                            if (ev.code == KEY_F11 && ev.value == 2) continue;
-                            /* 0 = release, 1 = press, 2 = kernel autorepeat */
-                            if (ev.value == 0) continue;
-                            int k = translate_key(ev.code, shift);
-                            if (!k) continue;
-                            e.type = EV_KEY;
-                            e.key = k;
-                            e.mods = (shift ? MOD_SHIFT : 0) | (ctrl ? MOD_CTRL : 0) | (alt ? MOD_ALT : 0);
-                            gui_event(&e);
-                        }
-                    } else if (i == mouse_i) {
-                        if (ev.type == EV_ABS) {
-                            if (ev.code == ABS_X) g_abs_x = ev.value;
-                            else if (ev.code == ABS_Y) g_abs_y = ev.value;
-                            mx = g_abs_max_x > 0 ? (int)((long)g_abs_x * (g_fb_w - 1) / g_abs_max_x) : 0;
-                            my = g_abs_max_y > 0 ? (int)((long)g_abs_y * (g_fb_h - 1) / g_abs_max_y) : 0;
-                        } else if (ev.type == EV_REL) {
-                            if (ev.code == REL_X) { mx += ev.value; }
-                            else if (ev.code == REL_Y) { my += ev.value; }
-                            else if (ev.code == REL_WHEEL) {
-                                int wx = mx, wy = my;
-                                ptr_map(&wx, &wy);
-                                e.type = EV_WHEEL;
-                                e.x = wx; e.y = wy; e.delta = -ev.value;
-                                gui_event(&e);
-                            }
-                        } else if (ev.type == EV_KEY && ev.code == BTN_LEFT) {
-                            int bx = mx, by = my;
-                            ptr_map(&bx, &by);
-                            e.type = ev.value ? EV_MOUSE_DOWN : EV_MOUSE_UP;
-                            e.x = bx; e.y = by; e.button = 1;
-                            e.mods = (shift ? MOD_SHIFT : 0) | (ctrl ? MOD_CTRL : 0) | (alt ? MOD_ALT : 0);
-                            gui_event(&e);
-                        } else if (ev.type == EV_SYN && ev.code == SYN_REPORT) {
-                            if (mx < 0) mx = 0;
-                            if (my < 0) my = 0;
-                            if (mx >= g_fb_w) mx = g_fb_w - 1;
-                            if (my >= g_fb_h) my = g_fb_h - 1;
-                            {
-                                int px = mx, py = my;
-                                ptr_map(&px, &py);
-                                e.type = EV_MOUSE_MOVE;
-                                e.x = px; e.y = py;
-                            }
-                            gui_event(&e);
-                        }
-                    }
-                }
-            }
-        }
-
-        if (frame_ready || t - last_tick >= (web ? period : 250u)) {
+        if (frame_ready || t - last_tick >= tick_period) {
             last_tick = t;
             Event e;
             memset(&e, 0, sizeof e);
@@ -1482,13 +1260,13 @@ int main(int argc, char **argv)
             }
             display_canvas(&screen);
             gui_resize(&screen);
+            pointer_event(EV_MOUSE_MOVE,0,0,t);
         }
 
         /* frame rate cap, so that a high refresh setting actually redraws faster */
         {
             unsigned interval = (unsigned)(1000 / (disp_hz() > 0 ? disp_hz() : 60));
             if (frame_ready || (unsigned)(t - last_draw) >= interval || (web && last_tick == t && last_draw != t)) {
-                last_draw = t;
                 unsigned *back=NULL;
 #ifndef HMH_HOST
                 if(allow_video_scanout && g_drm_active && !g_drm.flip_broken &&
@@ -1497,6 +1275,7 @@ int main(int argc, char **argv)
 #endif
                 int direct=gui_video_scanout(t,back);
                 if(direct>0) {
+                    last_draw=t;
                     static int reported;
                     if(!reported) {
                         gui_log("gui: first native fullscreen video frame %dx%d\n",g_lw,g_lh);
@@ -1505,7 +1284,10 @@ int main(int argc, char **argv)
                     /* Neither back buffer matches the RAM shadow any more. */
                     scan_history=(ScanHistory){0};
                     drm_flip();
-                } else if(direct<0 && gui_frame(t)) fb_present();
+                } else if(direct<0 && gui_frame(t)) {
+                    last_draw=t;
+                    fb_present();
+                }
             }
         }
         if (gui_should_quit()) break;

@@ -23,6 +23,8 @@
 
 #include "gui.h"
 #include "wifi.h"
+#include "wave_doc.h"
+#include <math.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -77,7 +79,7 @@ static const char *CAT_NAMES[CAT_COUNT] = {
 static const char *CAT_SUBS[CAT_COUNT] = {
     "Device identity, kernel and runtime information.",
     "Overall look: theme mode and accent colour.",
-    "Render resolution, refresh rate and desktop scaling.",
+    "Desktop scale and frame limit.",
     "Interfaces, addressing and name resolution.",
     "Wireless adapter, scan results and connection state.",
     "Mounted filesystems, /data capacity and memory.",
@@ -104,7 +106,7 @@ static const char *WEEKDAYS[7] = {
 
 /* redraw rate choices of the display page */
 static const int HZ_CHOICES[3] = { 60, 90, 120 };
-static const char *HZ_LABELS[3] = { "60 Hz", "90 Hz", "120 Hz" };
+static const char *HZ_LABELS[3] = { "60 FPS", "90 FPS", "120 FPS" };
 
 /* pending press targets (button press feedback) */
 enum { PRESS_NONE = 0, PRESS_DARK, PRESS_LIGHT, PRESS_REBOOT, PRESS_SWATCH,
@@ -152,6 +154,11 @@ enum { WIFI_LINK_IDLE = 0, WIFI_LINK_CONNECTING, WIFI_LINK_CONNECTED,
 
 typedef struct Settings {
     int cat;
+    unsigned transition;
+    float row_from;
+    int sliding;
+    unsigned picked;
+    int pulsing;
     int light;
     int accent_idx;
     int mx, my;             /* last known mouse position, client coords */
@@ -611,166 +618,93 @@ static void set_button(Button *b, int x, int y, int w, int h, const char *label)
     b->enabled = 1;
 }
 
+/* Keep Auto and 1:1 even if they coincide on this panel. A requested
+ * height at or above the physical mode would just duplicate Native. */
+static int available_preset(int i)
+{
+    return i>=DISP_NATIVE || disp_preset_h(i)<disp_preset_h(DISP_NATIVE);
+}
+static int next_preset(int delta)
+{
+    int m=disp_mode();
+    do m=(m+delta)%DISP_PRESETS; while(!available_preset(m));
+    return m;
+}
 static void layout(Ui *u, const Settings *s)
 {
     int w = wm_client_width();
     int h = wm_client_height();
-    int side_w, side_h, quick_y, quick_h, bw, step, maxstep;
-    int row_h, row_gap;
+    int bw;
+    memset(u,0,sizeof *u);
+    u->w=w; u->h=h;
+    int pad=h<410?12:22;
+    int side=w<660?154:w<850?184:w<1100?210:248;
+    if(w-side<314) side=w>440?w-314:110;
+    u->side_w=side; u->side_h=h;
+    u->row_x=side<180?7:13;
+    u->row_y=h<400?48:h<530?68:92;
+    u->row_w=side-2*u->row_x;
+    u->row_gap=h<400?3:6;
+    u->row_h=(h-u->row_y-pad-7*u->row_gap)/8;
+    if(u->row_h>49) u->row_h=49;
+    if(u->row_h<18) u->row_h=18;
+    u->quick_y=u->row_y+8*(u->row_h+u->row_gap)+18;
+    u->quick_h=h-u->quick_y-pad;
+    int inset=w<760?14:w<1000?24:36;
+    int width=w-side-2*inset;
+    if(width>1056) width=1056;
+    u->card_x=u->content_x=side+(w-side-width)/2;
+    u->card_y=pad;
+    u->body_h=u->card_h=h-pad*2;
+    u->body_y=pad;
+    u->card_w=u->content_w=width;
+    u->content_y=pad+(h<400?42:h<520?64:84);
+    int avail=h-u->content_y-pad;
+    int gap=w<760?10:18;
+    bw=(width-gap)/2;
+    u->lang_w=bw; u->lang_h=avail<280?96:148;
+    u->lang_x[0]=u->content_x; u->lang_x[1]=u->content_x+bw+gap;
+    u->lang_y=u->content_y+22;
+    int sample=avail<260?avail-119:avail<380?125:184;
+    if(sample<56) sample=56;
+    set_button(&u->dark_btn,u->content_x,u->content_y+23,bw,sample,"Dark");
+    set_button(&u->light_btn,u->content_x+bw+gap,u->content_y+23,bw,sample,"Light");
+    set_button(&u->reboot_btn,u->content_x,h-pad-40,146,38,"Reboot");
+    u->swatch_step=width/6;
+    if(u->swatch_step>90) u->swatch_step=90;
+    u->swatch_x0=u->content_x+u->swatch_step/2;
+    u->swatch_r=avail<260?14:20;
+    if(u->swatch_r>u->swatch_step/2-8) u->swatch_r=u->swatch_step/2-8;
+    u->swatch_y=u->dark_btn.y+sample+(avail<260?61:88);
 
-    if (w < 320) w = 320;
-    if (h < 260) h = 260;
-    u->w = w;
-    u->h = h;
-
-    /* left column width, responsive to the client size */
-    side_w = SIDE_W;
-    if (w < 900) side_w = 220;
-    if (w < 760) side_w = 190;
-    if (w < 620) side_w = 160;
-    if (side_w > w - 320) side_w = w - 320;
-    if (side_w < 120) side_w = 120;
-
-    u->body_y = PAD_X + HEADER_H;
-    u->body_h = h - u->body_y - PAD_X;
-    if (u->body_h < 220) {
-        u->body_y = PAD_X + 44;
-        u->body_h = h - u->body_y - PAD_X;
-    }
-
-    u->side_x = PAD_X;
-    u->side_y = u->body_y;
-    u->side_w = side_w;
-
-    /* Eight categories are tall; tighten the row pitch a little when the
-       window cannot also give the quick info card enough room, and drop
-       the quick card entirely when the render size leaves no space. */
-    row_h = ROW_H;
-    row_gap = ROW_GAP;
-    {
-        int fit = u->body_h - SIDE_GAP - QUICK_MIN_H;   /* sidebar budget   */
-        int inner = fit - ROW_TOP - SIDE_BOTTOM - (CAT_COUNT - 1) * row_gap;
-        int h2 = inner / CAT_COUNT;
-        if (h2 < row_h) row_h = h2;
-        if (row_h < ROW_H_MIN) {
-            /* no quick card either: spend its room on the category rows so
-               every entry stays reachable on a small render surface */
-            row_gap = 4;
-            inner = u->body_h - ROW_TOP - SIDE_BOTTOM -
-                    (CAT_COUNT - 1) * row_gap;
-            h2 = inner / CAT_COUNT;
-            row_h = h2 < ROW_H ? h2 : ROW_H;
-            if (row_h < ROW_H_TIGHT) row_h = ROW_H_TIGHT;
-        }
-    }
-    u->row_h = row_h;
-    u->row_gap = row_gap;
-
-    side_h = ROW_TOP + CAT_COUNT * row_h + (CAT_COUNT - 1) * row_gap + SIDE_BOTTOM;
-    if (side_h > u->body_h) {
-        /* a very short window: shrink the pitch further so all eight
-           categories stay reachable inside the sidebar card */
-        int fit_h = (u->body_h - ROW_TOP - SIDE_BOTTOM -
-                     (CAT_COUNT - 1) * row_gap) / CAT_COUNT;
-        if (fit_h < 16) fit_h = 16;
-        if (fit_h < row_h) {
-            row_h = fit_h;
-            u->row_h = row_h;
-            side_h = ROW_TOP + CAT_COUNT * row_h +
-                     (CAT_COUNT - 1) * row_gap + SIDE_BOTTOM;
-        }
-    }
-    if (side_h > u->body_h) side_h = u->body_h;
-    u->side_h = side_h;
-
-    quick_y = u->side_y + side_h + SIDE_GAP;
-    quick_h = u->body_h - side_h - SIDE_GAP;
-    if (quick_h < 120) quick_h = 0;
-    u->quick_y = quick_y;
-    u->quick_h = quick_h;
-
-    u->card_x = PAD_X + side_w + 16;
-    u->card_y = u->body_y;
-    u->card_w = w - PAD_X - u->card_x;
-    if (u->card_w < 240) u->card_w = 240;
-    u->card_h = u->body_h;
-
-    u->content_x = u->card_x + 26;
-    u->content_y = u->card_y + CONTENT_TOP;
-    u->content_w = u->card_w - 52;
-    if (u->content_w < 120) u->content_w = 120;
-
-    u->row_x = u->side_x + 8;
-    u->row_y = u->side_y + ROW_TOP;
-    u->row_w = u->side_w - 16;
-
-    /* language choice cards (also used for hit testing) */
-    u->lang_h = LANG_CARD_H;
-    u->lang_w = (u->content_w - 16) / 2;
-    if (u->lang_w > 420) u->lang_w = 420;   /* keep them readable on wide screens */
-    if (u->lang_w < 90) u->lang_w = 90;
-    u->lang_y = u->content_y + 64;
-    u->lang_x[0] = u->content_x;
-    u->lang_x[1] = u->content_x + u->lang_w + 16;
-
-    /* appearance controls */
-    bw = 156;
-    if (bw * 2 + 14 > u->content_w) bw = (u->content_w - 14) / 2;
-    if (bw < 90) bw = 90;
-    set_button(&u->dark_btn, u->content_x, u->content_y + 26, bw, 40, "Dark");
-    set_button(&u->light_btn, u->content_x + bw + 14, u->content_y + 26, bw, 40, "Light");
-    set_button(&u->reboot_btn, u->content_x, u->content_y + 278, 160, 42, "Reboot");
-
-    u->swatch_r = 22;
-    step = 68;
-    maxstep = (u->content_w - 56) / (ACCENT_COUNT - 1);
-    if (maxstep < step) step = maxstep;
-    if (step < 36) step = 36;
-    u->swatch_step = step;
-    u->swatch_x0 = u->content_x + 28;
-    u->swatch_y = u->content_y + 162;
-
-    /* display page: five preset tiles, a refresh rate row and the live
+    /* display page: visible preset tiles, a refresh rate row and the live
        status card, sized from the space the card actually has so the
        page survives a re-render at any panel size */
     {
-        int avail = u->card_y + u->card_h - 46 - u->content_y;
-        int hdr, gap, tile_h, row_h, tile_gap, label_w, group_w, bw, i;
-
-        if (avail < 60) avail = 60;
-        u->disp_compact = avail < 330;
-
-        if (u->disp_compact) {
-            hdr = 18;
-            gap = 6;
-            row_h = 26;
-            tile_h = avail - 172;
-            if (tile_h < 38) tile_h = 38;
-            if (tile_h > 56) tile_h = 56;
-            tile_gap = 6;
-        } else {
-            hdr = 26;
-            gap = 14;
-            row_h = 40;
-            tile_h = avail - 262;
-            if (tile_h < 64) tile_h = 64;
-            if (tile_h > 104) tile_h = 104;
-            tile_gap = 10;
+        int i, label_w, group_w;
+        int hdr=avail<260?21:28;
+        int tile_gap=width<520?6:10;
+        int tile_h=avail<260?64:avail<390?93:128;
+        int row_h=avail<260?32:42;
+        int gap=avail<260?14:26;
+        u->disp_compact=avail<330;
+        u->disp_res_y=u->content_y;
+        u->disp_tile_y=u->content_y+hdr;
+        u->disp_tile_h=tile_h;
+        int shown=0;
+        for(i=0;i<DISP_PRESETS;i++) shown+=available_preset(i);
+        u->disp_tile_w=(u->content_w-(shown-1)*tile_gap)/shown;
+        u->disp_big_tiles=!u->disp_compact && u->disp_tile_w>=112 && tile_h>=88;
+        int next_x=u->content_x;
+        for(i=0;i<DISP_PRESETS;i++) {
+            u->disp_tile_x[i]=-1;
+            if(!available_preset(i)) continue;
+            u->disp_tile_x[i]=next_x;
+            next_x+=u->disp_tile_w+tile_gap;
         }
 
-        u->disp_res_y = u->content_y;
-        u->disp_tile_y = u->content_y + hdr;
-        u->disp_tile_h = tile_h;
-        u->disp_tile_w = (u->content_w - (DISP_PRESETS - 1) * tile_gap) /
-                         DISP_PRESETS;
-        if (u->disp_tile_w < 36) u->disp_tile_w = 36;
-        u->disp_big_tiles = !u->disp_compact && u->disp_tile_w >= 112 &&
-                            u->disp_tile_h >= 88;
-        for (i = 0; i < DISP_PRESETS; i++)
-            u->disp_tile_x[i] = u->content_x + i * (u->disp_tile_w + tile_gap);
-
-        /* "REFRESH RATE" on the left, three toggles on the right */
-        label_w = text_w("REFRESH RATE", 1) + 18;
+        /* "FRAME LIMIT" on the left, three toggles on the right */
+        label_w = text_w("FRAME LIMIT", 1) + 18;
         u->disp_hz_label = u->content_w >= 420;
         bw = (u->content_w - (u->disp_hz_label ? label_w : 0) - 20) / 3;
         if (bw < 56) bw = 56;
@@ -890,56 +824,12 @@ static void clip_restore(Canvas *c, Clip s)
     c->cy1 = s.y1;
 }
 
-static void text_right_fit(Canvas *c, int rx, int y, int maxw, const char *s,
-                           unsigned int color)
-{
-    int len, fit;
-    if (!s) return;
-    len = (int)strlen(s);
-    fit = maxw / 8;
-    if (fit <= 3) return;
-    if (len <= fit) {
-        text_right(c, rx, y, s, color, 1);
-        return;
-    }
-    text_ellipsis(c, rx - fit * 8, y, fit * 8, s, color, 1);
-}
-
-static void info_row(Canvas *c, int x, int y, int w, const char *label,
-                     const char *value)
-{
-    text(c, x, y, label, theme.text_dim, 1);
-    text_right_fit(c, x + w, y, w - text_w(label, 1) - 16, value, theme.text);
-}
-
-static void list_row(Canvas *c, int x, int y, int w, const char *label,
-                     const char *value)
-{
-    text(c, x, y, label, theme.text, 1);
-    text_right_fit(c, x + w, y, w - text_w(label, 1) - 16, value, theme.text_dim);
-}
-
 static void ui_section(Canvas *c, int x, int y, int w, const char *label)
 {
     text(c, x, y, label, theme.text_dim, 1);
     hline(c, x, y + 18, w, theme.border);
 }
 
-static void row_rule(Canvas *c, int x, int y, int w)
-{
-    hline(c, x, y, w, theme.border);
-}
-
-static void card_footer(Canvas *c, const Ui *u, const char *msg)
-{
-    int y = u->card_y + u->card_h - 34;
-    hline(c, u->content_x, y - 12, u->content_w, theme.border);
-    text_ellipsis(c, u->content_x, y, u->content_w, msg, theme.text_dim, 1);
-}
-
-/* ---------------------------------------------------------------- */
-/* hit testing                                                       */
-/* ---------------------------------------------------------------- */
 static int row_hit(const Ui *u, int x, int y)
 {
     int rel, idx, offset;
@@ -969,7 +859,7 @@ static int lang_hit(const Ui *u, int x, int y)
 static int swatch_hit(const Ui *u, int x, int y)
 {
     int i;
-    int reach = u->swatch_r + 8;
+    int reach = u->swatch_r + 6;
     for (i = 0; i < ACCENT_COUNT; i++) {
         int cx = u->swatch_x0 + i * u->swatch_step;
         int dx = x - cx;
@@ -979,7 +869,7 @@ static int swatch_hit(const Ui *u, int x, int y)
     return -1;
 }
 
-/* the five resolution tiles: 0 .. DISP_PRESETS-1, or -1 */
+/* the visible resolution tiles: 0 .. DISP_PRESETS-1, or -1 */
 static int disp_tile_hit(const Ui *u, int x, int y)
 {
     int i;
@@ -988,7 +878,7 @@ static int disp_tile_hit(const Ui *u, int x, int y)
         y >= bottom)
         return -1;
     for (i = 0; i < DISP_PRESETS; i++) {
-        if (x >= u->disp_tile_x[i] && x < u->disp_tile_x[i] + u->disp_tile_w)
+        if (u->disp_tile_x[i]>=0 && x >= u->disp_tile_x[i] && x < u->disp_tile_x[i] + u->disp_tile_w)
             return i;
     }
     return -1;
@@ -1054,192 +944,6 @@ static int release_hit(const Ui *u, const Settings *s, int x, int y, int id,
 /* ---------------------------------------------------------------- */
 /* category drawing                                                  */
 /* ---------------------------------------------------------------- */
-static void draw_system(Canvas *c, const Ui *u, const Settings *s)
-{
-    const Info *n = &s->info;
-    int x = u->content_x;
-    int w = u->content_w;
-    int y = u->content_y;
-    char up[64], procs[24];
-
-    ui_section(c, x, y, w, "IDENTITY");
-    y += 28;
-    info_row(c, x, y, w, "Hostname", n->host);
-    row_rule(c, x, y + 28, w);
-    y += LINE_H;
-    info_row(c, x, y, w, "Kernel", n->kernel);
-    row_rule(c, x, y + 28, w);
-    y += LINE_H;
-    info_row(c, x, y, w, "Architecture", n->arch);
-    row_rule(c, x, y + 28, w);
-    y += LINE_H;
-    info_row(c, x, y, w, "Build", n->build);
-
-    y += LINE_H + 10;
-    ui_separator(c, x, y, w);
-    y += 16;
-
-    ui_section(c, x, y, w, "RUNTIME");
-    y += 28;
-
-    fmt_uptime(up, sizeof up, n->uptime);
-    if (n->procs > 0) snprintf(procs, sizeof procs, "%d", n->procs);
-    else snprintf(procs, sizeof procs, "%s", "n/a");
-
-    info_row(c, x, y, w, "Uptime", up);
-    row_rule(c, x, y + 28, w);
-    y += LINE_H;
-    info_row(c, x, y, w, "Processes", procs);
-    row_rule(c, x, y + 28, w);
-    y += LINE_H;
-    info_row(c, x, y, w, "Date", n->date);
-    row_rule(c, x, y + 28, w);
-    y += LINE_H;
-    info_row(c, x, y, w, "Time", n->clock);
-}
-
-static void draw_swatch(Canvas *c, int cx, int cy, int r, unsigned int col,
-                        int selected, int hot)
-{
-    if (selected) {
-        rect_round(c, cx - r - 6, cy - r - 6, 2 * (r + 6), 2 * (r + 6), r + 6,
-                   theme.text);
-        rect_round(c, cx - r - 2, cy - r - 2, 2 * (r + 2), 2 * (r + 2), r + 2,
-                   theme.panel);
-    } else if (hot) {
-        rect_round(c, cx - r - 5, cy - r - 5, 2 * (r + 5), 2 * (r + 5), r + 5,
-                   theme.panel2);
-    }
-    rect_round(c, cx - r, cy - r, 2 * r, 2 * r, r, col);
-    if (selected) {
-        unsigned int ink = swatch_ink(col);
-        line(c, cx - 7, cy + 1, cx - 2, cy + 7, ink);
-        line(c, cx - 2, cy + 7, cx + 8, cy - 6, ink);
-    }
-}
-
-static void draw_appearance(Canvas *c, const Ui *u, const Settings *s)
-{
-    int x = u->content_x;
-    int w = u->content_w;
-    int y = u->content_y;
-    char caption[128];
-    char accent_line[96];
-    unsigned int ac;
-    int hot_swatch;
-    int i;
-    Button b;
-
-    /* --- theme mode ------------------------------------------------ */
-    ui_section(c, x, y, w, "THEME");
-    y += 26;
-
-    b = u->dark_btn;
-    b.primary = !s->light;
-    b.hot = ui_button_hit(&b, s->mx, s->my);
-    b.pressed = b.hot && s->down && s->press_id == PRESS_DARK;
-    ui_button(c, &b);
-
-    b = u->light_btn;
-    b.primary = s->light;
-    b.hot = ui_button_hit(&b, s->mx, s->my);
-    b.pressed = b.hot && s->down && s->press_id == PRESS_LIGHT;
-    ui_button(c, &b);
-
-    y += 50;
-    snprintf(caption, sizeof caption,
-             "Currently using the %s theme. It applies to every window.",
-             s->light ? "light" : "dark");
-    text_ellipsis(c, x, y, w, caption, theme.text_dim, 1);
-
-    /* --- accent colour --------------------------------------------- */
-    y += 24;
-    ui_separator(c, x, y, w);
-    y += 14;
-
-    ui_section(c, x, y, w, "ACCENT COLOUR");
-    y += 48;                              /* section header + air */
-
-    hot_swatch = swatch_hit(u, s->mx, s->my);
-    for (i = 0; i < ACCENT_COUNT; i++) {
-        int cx = u->swatch_x0 + i * u->swatch_step;
-        int selected = (i == s->accent_idx);
-        draw_swatch(c, cx, u->swatch_y, u->swatch_r, ACCENTS[i], selected,
-                    !selected && hot_swatch == i);
-    }
-    for (i = 0; i < ACCENT_COUNT; i++) {
-        int cx = u->swatch_x0 + i * u->swatch_step;
-        int selected = (i == s->accent_idx);
-        text_center(c, cx, u->swatch_y + u->swatch_r + 12, ACCENT_NAMES[i],
-                    selected ? theme.text : theme.text_dim, 1);
-    }
-
-    ac = ACCENTS[s->accent_idx];
-    snprintf(accent_line, sizeof accent_line, "%s  RGB(%d,%d,%d)",
-             ACCENT_NAMES[s->accent_idx],
-             (int)((ac >> 16) & 0xffu), (int)((ac >> 8) & 0xffu),
-             (int)(ac & 0xffu));
-    info_row(c, x, u->swatch_y + u->swatch_r + 34, w, "Selected accent",
-             accent_line);
-
-    /* --- live preview ---------------------------------------------- */
-    y = u->swatch_y + u->swatch_r + 58;
-    ui_separator(c, x, y, w);
-    y += 14;
-    ui_section(c, x, y, w, "PREVIEW");
-    y += 26;
-
-    ui_row(c, x, y, 340, 32, "Selected row", "accent", 1, 0);
-    y += 44;
-    ui_progress(c, x, y, w, 8, 68);
-    y += 24;
-    text_ellipsis(c, x, y, w,
-                  "Selections, buttons and indicators use the accent colour.",
-                  theme.text_dim, 1);
-}
-
-static void draw_network(Canvas *c, const Ui *u, const Settings *s)
-{
-    const Info *n = &s->info;
-    int x = u->content_x;
-    int w = u->content_w;
-    int y = u->content_y;
-
-    ui_section(c, x, y, w, "INTERFACE");
-    y += 28;
-    info_row(c, x, y, w, "Interface", n->ifname);
-    row_rule(c, x, y + 28, w);
-    y += LINE_H;
-    info_row(c, x, y, w, "State", n->link_up ? "Up" : "Down");
-    row_rule(c, x, y + 28, w);
-    y += LINE_H;
-    info_row(c, x, y, w, "IPv4 address", n->ip);
-    row_rule(c, x, y + 28, w);
-    y += LINE_H;
-    info_row(c, x, y, w, "Netmask", n->mask);
-    row_rule(c, x, y + 28, w);
-    y += LINE_H;
-    info_row(c, x, y, w, "MAC address", n->mac);
-
-    y += LINE_H + 8;
-    ui_separator(c, x, y, w);
-    y += 16;
-
-    ui_section(c, x, y, w, "ROUTING");
-    y += 28;
-    info_row(c, x, y, w, "Gateway", n->gw);
-    row_rule(c, x, y + 28, w);
-    y += LINE_H;
-    info_row(c, x, y, w, "DNS server 1", n->dns1);
-    row_rule(c, x, y + 28, w);
-    y += LINE_H;
-    info_row(c, x, y, w, "DNS server 2", n->dns2);
-}
-
-/* ---------------------------------------------------------------- */
-/* wi-fi page                                                        */
-/* ---------------------------------------------------------------- */
-/* dBm to 1..5 bars: -50 or better is full, -80 or worse one bar */
 static int wifi_level(int dbm)
 {
     if (dbm >= -50) return 5;
@@ -1316,8 +1020,7 @@ static void wifi_status_draw(Canvas *c, const Ui *u, const Settings *s)
     Clip cp;
     Button b;
 
-    rect_round(c, x, y, w, h, 8, theme.panel2);
-    frame(c, x, y, w, h, theme.border);
+    rect_round(c, x, y, w, h, 14, theme.panel2);
     wifi_lines(u, &l1, &l2, &l3);
 
     tx = x + 30;
@@ -1337,7 +1040,7 @@ static void wifi_status_draw(Canvas *c, const Ui *u, const Settings *s)
     /* line 1: state, with the address once connected */
     cp = clip_save(c, tx, l1, maxw, 18);
     if (s->scan_pending) {
-        text(c, tx, l1, "Scanning for networks...", theme.accent2, 1);
+        text_ellipsis(c, tx, l1, maxw, "Scanning for networks...", theme.accent2, 1);
     } else if (s->link_state == WIFI_LINK_CONNECTED) {
         text(c, tx, l1, "Connected", theme.success, 1);
         if (s->link_ip[0])
@@ -1624,720 +1327,7 @@ static void draw_wifi(Canvas *c, const Ui *u, const Settings *s)
     wifi_controls_draw(c, u, s);
 }
 
-static void draw_storage(Canvas *c, const Ui *u, const Settings *s)
-{
-    const Info *n = &s->info;
-    int x = u->content_x;
-    int w = u->content_w;
-    int y = u->content_y;
-    int i, pct;
-    char count[24];
-    char free_s[64], total_s[64], line[192];
-
-    ui_section(c, x, y, w, "FILESYSTEMS");
-    y += 28;
-    snprintf(count, sizeof count, "%d", n->nmounts);
-    info_row(c, x, y, w, "Mounted filesystems", count);
-    row_rule(c, x, y + 28, w);
-    y += LINE_H;
-    for (i = 0; i < n->nshow; i++) {
-        list_row(c, x, y, w, n->mount_mnt[i], n->mount_type[i]);
-        row_rule(c, x, y + 28, w);
-        y += LINE_H;
-    }
-
-    y += 8;
-    ui_separator(c, x, y, w);
-    y += 14;
-
-    ui_section(c, x, y, w, "CAPACITY");
-    y += 28;
-    pct = used_percent(n->data_total_mb, n->data_free_mb);
-    fmt_size(free_s, sizeof free_s, n->data_free_mb);
-    fmt_size(total_s, sizeof total_s, n->data_total_mb);
-    snprintf(line, sizeof line, "%s free of %s (%d%% used)", free_s, total_s, pct);
-    info_row(c, x, y, w, "/data", line);
-    y += LINE_H;
-    ui_progress(c, x, y, w, 8, pct);
-    y += 22;
-
-    ui_separator(c, x, y, w);
-    y += 14;
-
-    ui_section(c, x, y, w, "MEMORY");
-    y += 28;
-    pct = used_percent(n->mem_total_mb, n->mem_free_mb);
-    fmt_size(free_s, sizeof free_s, n->mem_free_mb);
-    fmt_size(total_s, sizeof total_s, n->mem_total_mb);
-    snprintf(line, sizeof line, "%s free of %s (%d%% used)", free_s, total_s, pct);
-    info_row(c, x, y, w, "RAM", line);
-    y += LINE_H;
-    ui_progress(c, x, y, w, 8, pct);
-}
-
-static void draw_about(Canvas *c, const Ui *u, const Settings *s)
-{
-    int x = u->content_x;
-    int w = u->content_w;
-    int y = u->content_y;
-    int tile = 100;
-    int tx = x + w - tile;
-    Button b;
-    const char *hint = "Restart the machine.";
-    unsigned int hint_col = theme.text_dim;
-
-    text(c, x, y, "HMH OS", theme.text, 3);
-    hline(c, x, y + 52, 160, theme.accent);
-    text(c, x + 168, y + 18, "0.2", theme.accent, 2);
-    text(c, x, y + 60, "Kernel 6.12 LTS", theme.text, 1);
-    text(c, x, y + 80, "A tiny framebuffer operating system written in plain C.",
-         theme.text_dim, 1);
-
-    rect_round(c, tx, y, tile, tile, 20, theme.accent);
-    text_center(c, tx + tile / 2, y + 24, "HMH", C_BLACK, 2);
-    text_center(c, tx + tile / 2, y + 62, "OS", C_BLACK, 1);
-
-    ui_separator(c, x, y + 112, w);
-    ui_section(c, x, y + 126, w, "CREDITS");
-    text(c, x, y + 152, "The HMH OS project builds a small, readable operating system.",
-         theme.text_dim, 1);
-    text(c, x, y + 172, "Toolkit, window manager and apps by HMH OS contributors.",
-         theme.text_dim, 1);
-    text(c, x, y + 192, "Bitmap font: IBM VGA 8x16, released into the public domain.",
-         theme.text_dim, 1);
-    text(c, x, y + 212, "Built with gcc. No X11, no widget libraries, no threads.",
-         theme.text_dim, 1);
-
-    ui_separator(c, x, y + 238, w);
-    ui_section(c, x, y + 252, w, "MAINTENANCE");
-
-    b = u->reboot_btn;
-    b.primary = 0;
-    b.hot = ui_button_hit(&b, s->mx, s->my);
-    b.pressed = b.hot && s->down && s->press_id == PRESS_REBOOT;
-    ui_button(c, &b);
-
-    if (s->reboot_note) {
-        hint_col = theme.danger;
-#ifdef HMH_HOST
-        hint = "Preview build: reboot is disabled.";
-#else
-        hint = "Restarting the system...";
-#endif
-    }
-    text(c, b.x + b.w + 16, b.y + (b.h - 16) / 2, hint, hint_col, 1);
-}
-
-/* ---------------------------------------------------------------- */
-/* language page                                                     */
-/* ---------------------------------------------------------------- */
-/* small key cap drawn on a language card ("1" / "2") */
-static void draw_key_cap(Canvas *c, int x, int y, const char *s, int active)
-{
-    unsigned int bg = active ? C_BLACK : theme.panel;
-    unsigned int ink = active ? C_WHITE : theme.text_dim;
-    unsigned int edge = active ? theme.accent2 : theme.border;
-    int w = text_w(s, 1) + 14;
-
-    rect_round(c, x, y, w, 18, 4, bg);
-    frame(c, x, y, w, 18, edge);
-    text_center(c, x + w / 2, y + 1, s, ink, 1);
-}
-
-/* one big choice card: filled accent when active, outlined when not */
-static void draw_lang_card(Canvas *c, int x, int y, int w, int h,
-                           const char *title, const char *sample,
-                           const char *key, int active, int hot, int pressed)
-{
-    unsigned int fill, ink, ink2;
-    int dot_x, dot_y;
-
-    if (active) {
-        fill = pressed ? theme.accent : (hot ? theme.accent2 : theme.accent);
-        ink = C_BLACK;
-        ink2 = RGB(12, 30, 34);
-    } else {
-        fill = pressed ? theme.border : theme.panel2;
-        ink = theme.text;
-        ink2 = theme.text_dim;
-    }
-
-    rect_round(c, x, y, w, h, 8, fill);
-    if (active) {
-        frame(c, x, y, w, h, theme.accent2);
-        frame(c, x + 1, y + 1, w - 2, h - 2, theme.accent2);
-    } else {
-        frame(c, x, y, w, h, hot ? theme.accent : theme.border);
-    }
-
-    text(c, x + 16, y + 16, title, ink, 2);
-    text_ellipsis(c, x + 16, y + 56, w - 32, sample, ink2, 1);
-    draw_key_cap(c, x + 16, y + h - 26, key, active);
-
-    /* radio marker in the top right corner */
-    dot_x = x + w - 24;
-    dot_y = y + 27;
-    rect_round(c, dot_x - 8, dot_y - 8, 16, 16, 8,
-               active ? C_BLACK : theme.text_dim);
-    rect_round(c, dot_x - 5, dot_y - 5, 10, 10, 5, active ? fill : theme.panel);
-}
-
-/* small pill showing the same word in both languages */
-static int lang_chip(Canvas *c, int x, int y, const char *s)
-{
-    int w = text_w(s, 1) + 22;
-
-    rect_round(c, x, y, w, 28, 6, theme.panel2);
-    frame(c, x, y, w, 28, theme.border);
-    text_center(c, x + w / 2, y + 6, s, theme.text, 1);
-    return w;
-}
-
-static void draw_language(Canvas *c, const Ui *u, const Settings *s)
-{
-    int x = u->content_x;
-    int w = u->content_w;
-    int y = u->content_y;
-    int cur = lang();
-    int hot = lang_hit(u, s->mx, s->my);
-    int cx;
-
-    ui_section(c, x, y, w, "Interface language");
-    y += 26;
-    text_ellipsis(c, x, y, w,
-                  "Choose the language used by every window and app.",
-                  theme.text_dim, 1);
-
-    draw_lang_card(c, u->lang_x[0], u->lang_y, u->lang_w, u->lang_h,
-                   "English", "System / Theme / Files", "1", cur == LANG_EN,
-                   hot == 0, s->down && s->press_id == PRESS_LANG_EN);
-    draw_lang_card(c, u->lang_x[1], u->lang_y, u->lang_w, u->lang_h,
-                   "中文", "系统 / 主题 / 文件", "2", cur == LANG_ZH,
-                   hot == 1, s->down && s->press_id == PRESS_LANG_ZH);
-
-    /* current value, the live preview and the keyboard hint */
-    y = u->lang_y + u->lang_h + 22;
-    info_row(c, x, y, w, "Current language",
-             cur == LANG_ZH ? "中文" : "English");
-    row_rule(c, x, y + 28, w);
-
-    y += LINE_H + 14;
-    ui_separator(c, x, y, w);
-    y += 16;
-    ui_section(c, x, y, w, "LIVE PREVIEW");
-    y += 28;
-
-    cx = x;
-    cx += lang_chip(c, cx, y, "System / 系统") + 10;
-    cx += lang_chip(c, cx, y, "Theme / 主题") + 10;
-    (void)lang_chip(c, cx, y, "Files / 文件");
-
-    y += 44;
-    text_ellipsis(c, x, y, w,
-                  "Press 1 / 2 or the left / right arrow keys to switch. Enter applies.",
-                  theme.text_dim, 1);
-}
-
-/* ---------------------------------------------------------------- */
-/* display page                                                      */
-/* ---------------------------------------------------------------- */
-/* One resolution preset tile: the active one is filled with the accent
-   colour and carries a check mark, the others show a radio marker in the
-   preset colour.  Geometry comes from layout() so it survives a resize. */
-static void draw_preset_tile(Canvas *c, const Ui *u, int x, int idx,
-                             int active, int hot, int pressed)
-{
-    const char *name = disp_name(idx);
-    unsigned int fill, ink, ink2, edge;
-    char size[48];
-    int w = u->disp_tile_w;
-    int h = u->disp_tile_h;
-    int pw = disp_preset_w(idx);
-    int ph = disp_preset_h(idx);
-    int sc = u->disp_big_tiles ? 2 : 1;
-    int name_h, block, ty, dot_r, dot_x, dot_y;
-
-    if (pw <= 0 || ph <= 0) {                 /* Native uses the panel size */
-        pw = wm_screen_width();
-        ph = wm_screen_height();
-    }
-    snprintf(size, sizeof size, "%d x %d", pw, ph);
-    if (text_w(size, 1) > w - 8)
-        snprintf(size, sizeof size, "%dx%d", pw, ph);
-
-    if (active) {
-        fill = pressed ? theme.accent2 : theme.accent;
-        ink = C_BLACK;
-        ink2 = RGB(12, 30, 34);
-        edge = theme.accent2;
-    } else {
-        fill = pressed ? theme.border : theme.panel2;
-        ink = theme.text;
-        ink2 = theme.text_dim;
-        edge = hot ? theme.accent : theme.border;
-    }
-
-    rect_round(c, x, u->disp_tile_y, w, h, 8, fill);
-    frame(c, x, u->disp_tile_y, w, h, edge);
-    if (active)
-        frame(c, x + 1, u->disp_tile_y + 1, w - 2, h - 2, theme.accent2);
-
-    name_h = 16 * sc;
-    block = name_h + (sc == 2 ? 8 : 4) + 16;
-    ty = u->disp_tile_y + (h - block) / 2;
-    if (h >= 64) {
-        /* roomy tiles keep the name clear of the marker in the corner */
-        if (ty < u->disp_tile_y + 20) ty = u->disp_tile_y + 20;
-        if (ty + block > u->disp_tile_y + h - 4)
-            ty = u->disp_tile_y + h - 4 - block;
-    }
-    if (ty < u->disp_tile_y + 2) ty = u->disp_tile_y + 2;
-
-    text_center(c, x + w / 2, ty, name, ink, sc);
-    text_center(c, x + w / 2, ty + name_h + (sc == 2 ? 8 : 4), size, ink2, 1);
-    if (idx == DISP_NATIVE && ty + block + 20 <= u->disp_tile_y + h)
-        text_center(c, x + w / 2, ty + block + 4, "panel size", ink2, 1);
-
-    /* selection marker in the top right corner */
-    if (h >= 64) {
-        dot_r = 7;
-        dot_x = x + w - 18;
-        dot_y = u->disp_tile_y + 13;
-    } else {
-        dot_r = 5;
-        dot_x = x + w - 13;
-        dot_y = u->disp_tile_y + 12;
-    }
-    rect_round(c, dot_x - dot_r, dot_y - dot_r, 2 * dot_r, 2 * dot_r, dot_r,
-               active ? C_BLACK : disp_preset_color(idx));
-    rect_round(c, dot_x - dot_r + 3, dot_y - dot_r + 3, 2 * (dot_r - 3),
-               2 * (dot_r - 3), dot_r - 3, active ? fill : theme.panel);
-    if (active) {
-        line(c, dot_x - 4, dot_y, dot_x - 1, dot_y + 4, fill);
-        line(c, dot_x - 1, dot_y + 4, dot_x + 5, dot_y - 4, fill);
-    }
-}
-
-/* The live status card: real panel size, the effective render size with
-   its scale factor, the redraw cap and an honest note about both. */
-static void draw_display_status(Canvas *c, const Ui *u)
-{
-    int x = u->content_x;
-    int w = u->content_w;
-    int y = u->disp_card_y;
-    int h = u->disp_card_h;
-    int pw = wm_screen_width();
-    int ph = wm_screen_height();
-    int rw = disp_preset_w(disp_mode());
-    int rh = disp_preset_h(disp_mode());
-    int row_x = x + 14;
-    int row_w = w - 28;
-    int pitch, content_h, y0, cap_y;
-    float sx, sy, scale;
-    char val[64];
-
-    if (rw <= 0 || rh <= 0) {                 /* Native renders at the panel */
-        rw = pw;
-        rh = ph;
-    }
-    sx = rw > 0 ? (float)pw / (float)rw : 1.0f;
-    sy = rh > 0 ? (float)ph / (float)rh : 1.0f;
-    scale = sx < sy ? sx : sy;
-
-    rect_round(c, x, y, w, h, 8, theme.panel2);
-    frame(c, x, y, w, h, theme.border);
-
-    pitch = (h - 52) / 3;
-    if (u->disp_compact) {
-        if (pitch < 17) pitch = 17;
-        if (pitch > 30) pitch = 30;
-    } else {
-        if (pitch < 20) pitch = 20;
-        if (pitch > 34) pitch = 34;
-    }
-    content_h = 3 * pitch + 2 + 32;
-    y0 = y + (h - content_h) / 2;
-    if (y0 < y + 6) y0 = y + 6;
-
-    snprintf(val, sizeof val, "%d x %d", pw, ph);
-    info_row(c, row_x, y0, row_w, "Panel", val);
-    snprintf(val, sizeof val, "%d x %d  (%.2fx)", rw, rh, (double)scale);
-    info_row(c, row_x, y0 + pitch, row_w, "Render", val);
-    snprintf(val, sizeof val, "%d Hz", disp_hz());
-    info_row(c, row_x, y0 + 2 * pitch, row_w, "Refresh", val);
-
-    cap_y = y0 + 3 * pitch + 2;
-    text_ellipsis(c, row_x, cap_y, row_w,
-                  "Refresh rate caps redraws per second.", theme.text_dim, 1);
-    text_ellipsis(c, row_x, cap_y + 18, row_w,
-                  "Panel mode from firmware; the render size is scaled to fit.",
-                  theme.text_dim, 1);
-}
-
-static void draw_display(Canvas *c, const Ui *u, const Settings *s)
-{
-    int mode = disp_mode();
-    int hz = disp_hz();
-    int hot_tile = disp_tile_hit(u, s->mx, s->my);
-    int hot_hz = disp_hz_hit(u, s->mx, s->my);
-    int bottom = u->card_y + u->card_h - 46;
-    Button b;
-    int i;
-
-    ui_section(c, u->content_x, u->disp_res_y, u->content_w, "RESOLUTION");
-    for (i = 0; i < DISP_PRESETS; i++) {
-        int pressed = s->down && s->press_id == PRESS_DISP_PRESET &&
-                      s->press_arg == i;
-        draw_preset_tile(c, u, u->disp_tile_x[i], i, i == mode,
-                         hot_tile == i, pressed);
-    }
-
-    if (u->disp_hz_y + u->disp_hz_h > bottom) return;
-
-    if (u->disp_hz_label)
-        text(c, u->content_x, u->disp_hz_y + (u->disp_hz_h - 16) / 2,
-             "REFRESH RATE", theme.text_dim, 1);
-    for (i = 0; i < 3; i++) {
-        set_button(&b, u->disp_hz_x[i], u->disp_hz_y, u->disp_hz_w,
-                   u->disp_hz_h, HZ_LABELS[i]);
-        b.primary = (hz == HZ_CHOICES[i]);
-        b.hot = hot_hz == i;
-        b.pressed = b.hot && s->down && s->press_id == PRESS_DISP_HZ &&
-                    s->press_arg == HZ_CHOICES[i];
-        ui_button(c, &b);
-    }
-    if (!u->disp_compact)
-        hline(c, u->content_x, u->disp_hz_y + u->disp_hz_h + 6, u->content_w,
-              theme.border);
-
-    if (u->disp_card_h < 92) return;
-    ui_section(c, u->content_x, u->disp_status_y, u->content_w,
-               "DISPLAY STATUS");
-    draw_display_status(c, u);
-}
-
-/* ---------------------------------------------------------------- */
-/* frame pieces                                                      */
-/* ---------------------------------------------------------------- */
-static void draw_background(Canvas *c, const Ui *u)
-{
-    gradient_v(c, 0, 0, u->w, u->h, theme.bg, theme.bg2);
-}
-
-static void draw_header(Canvas *c, const Ui *u, const Settings *s)
-{
-    text(c, PAD_X, 16, "Settings", theme.text, 3);
-    text(c, PAD_X, 68, "System preferences and device information",
-         theme.text_dim, 1);
-
-    text_right(c, u->w - PAD_X, 22, "HMH OS 0.2", theme.accent, 1);
-    text_right(c, u->w - PAD_X, 40, s->info.host, theme.text_dim, 1);
-#ifdef HMH_HOST
-    text_right(c, u->w - PAD_X, 58, "host preview build", theme.text_dim, 1);
-#endif
-
-    hline(c, PAD_X, 90, u->w - 2 * PAD_X, theme.border);
-}
-
-static void sidebar_value(const Settings *s, int cat, char *buf, size_t n)
-{
-    switch (cat) {
-    case CAT_SYSTEM:
-        snprintf(buf, n, "%s", "6.12");
-        break;
-    case CAT_APPEARANCE:
-        snprintf(buf, n, "%s", s->light ? "Light" : "Dark");
-        break;
-    case CAT_DISPLAY:
-        snprintf(buf, n, "%s", disp_name(disp_mode()));
-        break;
-    case CAT_NETWORK:
-        snprintf(buf, n, "%.15s", s->info.ifname[0] ? s->info.ifname : "-");
-        break;
-    case CAT_WIFI:
-        if (!wifi_available()) {
-            snprintf(buf, n, "%s", "none");
-        } else if (s->scan_pending) {
-            snprintf(buf, n, "%s", "scanning");
-        } else {
-            switch (s->link_state) {
-            case WIFI_LINK_CONNECTED:
-                snprintf(buf, n, "%s", "connected");
-                break;
-            case WIFI_LINK_CONNECTING:
-                snprintf(buf, n, "%s", "linking");
-                break;
-            case WIFI_LINK_FAILED:
-                snprintf(buf, n, "%s", "failed");
-                break;
-            default:
-                snprintf(buf, n, "%s", "idle");
-                break;
-            }
-        }
-        break;
-    case CAT_STORAGE:
-        snprintf(buf, n, "%d%%", used_percent(s->info.data_total_mb,
-                                              s->info.data_free_mb));
-        break;
-    case CAT_ABOUT:
-        snprintf(buf, n, "%s", "0.2");
-        break;
-    case CAT_LANGUAGE:
-        snprintf(buf, n, "%s", lang() == LANG_ZH ? "中文" : "English");
-        break;
-    default:
-        snprintf(buf, n, "%s", "");
-        break;
-    }
-}
-
-static void draw_sidebar(Canvas *c, const Ui *u, const Settings *s)
-{
-    Clip cp;
-    int i;
-    int hot = row_hit(u, s->mx, s->my);
-
-    ui_card(c, u->side_x, u->side_y, u->side_w, u->side_h);
-    cp = clip_save(c, u->side_x + 1, u->side_y + 1, u->side_w - 2, u->side_h - 2);
-
-    text(c, u->side_x + 14, u->side_y + 13, "CATEGORIES", theme.text_dim, 1);
-    hline(c, u->side_x + 14, u->side_y + 32, u->side_w - 28, theme.border);
-
-    for (i = 0; i < CAT_COUNT; i++) {
-        char val[24];
-        int ry = u->row_y + i * (u->row_h + u->row_gap);
-        sidebar_value(s, i, val, sizeof val);
-        ui_row(c, u->row_x, ry, u->row_w, u->row_h, CAT_NAMES[i], val,
-               i == s->cat, hot == i);
-    }
-
-    clip_restore(c, cp);
-}
-
-static void draw_quick(Canvas *c, const Ui *u, const Settings *s)
-{
-    Clip cp;
-    int x, w, y, i, n, pitch, area, bottom, maxrows;
-    char up[64], procs[24];
-    const char *lang_name = lang() == LANG_ZH ? "中文" : "English";
-    const char *labels[7];
-    const char *values[7];
-
-    if (u->quick_h < 120) return;
-
-    ui_card(c, u->side_x, u->quick_y, u->side_w, u->quick_h);
-    cp = clip_save(c, u->side_x + 1, u->quick_y + 1, u->side_w - 2,
-                   u->quick_h - 2);
-
-    x = u->side_x + 14;
-    w = u->side_w - 28;
-    text(c, x, u->quick_y + 13, "QUICK INFO", theme.text_dim, 1);
-    hline(c, x, u->quick_y + 32, w, theme.border);
-
-    fmt_uptime(up, sizeof up, s->info.uptime);
-    if (s->info.procs > 0) snprintf(procs, sizeof procs, "%d", s->info.procs);
-    else snprintf(procs, sizeof procs, "%s", "n/a");
-
-    labels[0] = "Theme";     values[0] = s->light ? "Light" : "Dark";
-    labels[1] = "Language";  values[1] = lang_name;
-    labels[2] = "Hostname";  values[2] = s->info.host;
-    labels[3] = "Kernel";    values[3] = "6.12 LTS";
-    labels[4] = "Uptime";    values[4] = up;
-    labels[5] = "Processes"; values[5] = procs;
-    labels[6] = "Version";   values[6] = "0.2";
-
-    /* fit as many rows as the card can hold, tightening the pitch */
-    n = (int)(sizeof labels / sizeof labels[0]);
-    y = u->quick_y + 46;
-    bottom = u->quick_y + u->quick_h - 10;
-    area = bottom - y;
-    maxrows = area >= 16 ? (area - 16) / 24 + 1 : 1;
-    if (maxrows > n) maxrows = n;
-    if (maxrows < 1) maxrows = 1;
-    pitch = area / maxrows;
-    if (pitch > 30) pitch = 30;
-    if (pitch < 24) pitch = 24;
-
-    for (i = 0; i < maxrows; i++) {
-        info_row(c, x, y, w, labels[i], values[i]);
-        y += pitch;
-    }
-
-    clip_restore(c, cp);
-}
-
-static const char *footer_for(int cat)
-{
-    if (cat == CAT_DISPLAY)
-        return "Press 1-5, Tab or S to switch resolution; changes apply at once.";
-    if (cat == CAT_WIFI)
-        return "Up/Down pick a network, Enter connects, S rescans, Esc cancels.";
-#ifdef HMH_HOST
-    switch (cat) {
-    case CAT_SYSTEM:
-        return "Host preview build: kernel, process and build data are simulated.";
-    case CAT_APPEARANCE:
-        return "Theme and accent are applied immediately to every HMH OS window.";
-    case CAT_NETWORK:
-        return "Host preview build: network addressing values are simulated.";
-    case CAT_STORAGE:
-        return "Host preview build: storage and memory values are simulated.";
-    case CAT_LANGUAGE:
-        return "Host preview build: the choice is written to lang.txt and applied at once.";
-    default:
-        return "HMH OS 0.2 - built for learning, tinkering and having fun.";
-    }
-#else
-    switch (cat) {
-    case CAT_SYSTEM:
-        return "Live values from uname(2), /proc/version, /proc/uptime and /proc.";
-    case CAT_APPEARANCE:
-        return "Theme and accent are applied immediately to every HMH OS window.";
-    case CAT_NETWORK:
-        return "Live values from ioctl(SIOCGIFADDR), /proc/net/route and resolv.conf.";
-    case CAT_STORAGE:
-        return "Live values from /proc/mounts, statvfs(/data) and /proc/meminfo.";
-    case CAT_LANGUAGE:
-        return "The choice is saved to /data/hmh/lang and applied to every window at once.";
-    default:
-        return "HMH OS 0.2 - built for learning, tinkering and having fun.";
-    }
-#endif
-}
-
-static void draw_card_badge(Canvas *c, const Ui *u, const Settings *s)
-{
-    const char *label;
-    unsigned int col;
-    int bw, pct;
-
-    switch (s->cat) {
-    case CAT_SYSTEM:
-#ifdef HMH_HOST
-        label = "PREVIEW";
-        col = theme.accent;
-#else
-        label = "LIVE";
-        col = theme.success;
-#endif
-        break;
-    case CAT_APPEARANCE:
-        label = s->light ? "LIGHT" : "DARK";
-        col = theme.accent;
-        break;
-    case CAT_DISPLAY: {
-        int m = disp_mode();
-        label = disp_name(m);
-        col = disp_preset_color(m);
-        break;
-    }
-    case CAT_NETWORK:
-        label = s->info.link_up ? "UP" : "DOWN";
-        col = s->info.link_up ? theme.success : theme.danger;
-        break;
-    case CAT_WIFI:
-        if (!wifi_available()) {
-            label = "NO HW";
-            col = theme.danger;
-        } else if (s->scan_pending) {
-            label = "SCANNING";
-            col = theme.accent;
-        } else {
-            switch (s->link_state) {
-            case WIFI_LINK_CONNECTED:
-                label = "CONNECTED";
-                col = theme.success;
-                break;
-            case WIFI_LINK_CONNECTING:
-                label = "CONNECTING";
-                col = theme.accent;
-                break;
-            case WIFI_LINK_FAILED:
-                label = "FAILED";
-                col = theme.danger;
-                break;
-            default:
-                label = "IDLE";
-                col = theme.text_dim;
-                break;
-            }
-        }
-        break;
-    case CAT_STORAGE:
-        pct = used_percent(s->info.data_total_mb, s->info.data_free_mb);
-        label = pct < 90 ? "OK" : "FULL";
-        col = pct < 90 ? theme.success : theme.danger;
-        break;
-    case CAT_LANGUAGE:
-        label = lang() == LANG_ZH ? "ZH" : "EN";
-        col = theme.accent;
-        break;
-    default:
-        label = "STABLE";
-        col = theme.success;
-        break;
-    }
-
-    bw = text_w(label, 1) + 14;
-    ui_badge(c, u->content_x + u->content_w - bw, u->card_y + 26, label, col);
-}
-
-static void draw_card(Canvas *c, const Ui *u, const Settings *s)
-{
-    Clip cp;
-
-    ui_card(c, u->card_x, u->card_y, u->card_w, u->card_h);
-    cp = clip_save(c, u->card_x + 1, u->card_y + 1, u->card_w - 2,
-                   u->card_h - 2);
-
-    ui_title(c, u->content_x, u->card_y + 20, CAT_NAMES[s->cat]);
-    text(c, u->content_x, u->card_y + 56, CAT_SUBS[s->cat], theme.text_dim, 1);
-    draw_card_badge(c, u, s);
-    ui_separator(c, u->content_x, u->card_y + 88, u->content_w);
-
-    switch (s->cat) {
-    case CAT_SYSTEM:     draw_system(c, u, s); break;
-    case CAT_APPEARANCE: draw_appearance(c, u, s); break;
-    case CAT_DISPLAY:    draw_display(c, u, s); break;
-    case CAT_NETWORK:    draw_network(c, u, s); break;
-    case CAT_WIFI:       draw_wifi(c, u, s); break;
-    case CAT_STORAGE:    draw_storage(c, u, s); break;
-    case CAT_LANGUAGE:   draw_language(c, u, s); break;
-    default:             draw_about(c, u, s); break;
-    }
-
-    {
-        const char *msg;
-        if (s->cat == CAT_WIFI && s->pass_focus && wifi_secure_selected(s))
-            msg = "Type the password: Enter connects, Esc cancels, Tab shows it.";
-        else if (s->cat == CAT_WIFI && !wifi_available())
-            msg = "No wireless adapter: check dmesg | grep iwlwifi and the BIOS/UEFI setting.";
-        else
-            msg = footer_for(s->cat);
-        card_footer(c, u, msg);
-    }
-    clip_restore(c, cp);
-}
-
-static void draw(App *a, Canvas *c)
-{
-    Settings *s = (Settings *)a->state;
-    Ui u;
-
-    if (!s) {
-        text(c, 24, 24, "Settings", theme.text, 2);
-        text(c, 24, 60, "Settings state is unavailable.", theme.text_dim, 1);
-        return;
-    }
-
-    layout(&u, s);
-    draw_background(c, &u);
-    draw_header(c, &u, s);
-    draw_sidebar(c, &u, s);
-    draw_quick(c, &u, s);
-    draw_card(c, &u, s);
-}
+#include "settings_view.inc"
 
 /* ---------------------------------------------------------------- */
 /* theme / actions                                                   */
@@ -2729,6 +1719,10 @@ static void select_category(App *a, int cat)
     if (cat < 0) cat = CAT_COUNT - 1;
     if (cat >= CAT_COUNT) cat = 0;
     if (cat == s->cat) return;
+    unsigned now=wm_frame_ms();
+    s->row_from=selection_position(s,now);
+    s->sliding=1;
+    s->transition=now;
     s->cat = cat;
     s->press_id = PRESS_NONE;
     collect(a);
@@ -2746,6 +1740,7 @@ static void display_set_preset(Settings *s, int idx)
 {
     if (idx < 0 || idx >= DISP_PRESETS) return;
     s->press_id = PRESS_NONE;
+    if(!available_preset(idx)) idx=DISP_NATIVE;
     if (idx != disp_mode()) disp_set_mode(idx);
     wm_invalidate();
 }
@@ -2774,7 +1769,10 @@ static void do_reboot(Settings *s)
 static void activate(App *a, int id, int arg)
 {
     Settings *s = (Settings *)a->state;
-
+    if(id==PRESS_SWATCH || id==PRESS_DARK || id==PRESS_LIGHT || id==PRESS_DISP_HZ) {
+        s->pulsing=1;
+        s->picked=wm_frame_ms();
+    }
     switch (id) {
     case PRESS_DARK:
         if (s->light) {
@@ -2874,7 +1872,7 @@ static void handle_key(App *a, const Event *e)
         return;
     }
 
-    /* On the Display page 1 - 5 pick a render preset and Tab / S cycle
+    /* On the Display page 1 - 6 pick a render preset and Tab / S cycle
        through them; the category list keeps Up / Down, Home / End and the
        number keys of the categories after this one. */
     if (cat == CAT_DISPLAY) {
@@ -2886,6 +1884,7 @@ static void handle_key(App *a, const Event *e)
         case '3':
         case '4':
         case '5':
+        case '6':
             display_set_preset(s, e->key - '1');
             return;
         case 's':
@@ -2893,14 +1892,13 @@ static void handle_key(App *a, const Event *e)
             step = 1;
             /* fall through */
         case K_TAB:
-            display_set_preset(s, (disp_mode() + step) % DISP_PRESETS);
+            display_set_preset(s,next_preset(step));
             return;
         case K_LEFT:
-            display_set_preset(s, (disp_mode() + DISP_PRESETS - 1) %
-                                  DISP_PRESETS);
+            display_set_preset(s,next_preset(DISP_PRESETS-1));
             return;
         case K_RIGHT:
-            display_set_preset(s, (disp_mode() + 1) % DISP_PRESETS);
+            display_set_preset(s,next_preset(1));
             return;
         case K_HOME:
             cat = 0;
@@ -2915,7 +1913,7 @@ static void handle_key(App *a, const Event *e)
             cat++;
             break;
         default:
-            if (e->key >= '6' && e->key <= '8') cat = e->key - '1';
+            if (e->key >= '7' && e->key <= '8') cat = e->key - '1';
             break;
         }
         select_category(a, cat);
@@ -3089,13 +2087,15 @@ static void event(App *a, const Event *e)
     switch (e->type) {
     case EV_MOUSE_MOVE:
         if (s->mx != e->x || s->my != e->y) {
+            int old=hover_id(&u,s,s->mx,s->my);
             s->mx = e->x;
             s->my = e->y;
-            wm_invalidate();
+            if(s->down || old!=hover_id(&u,s,s->mx,s->my)) wm_invalidate();
         }
         break;
 
     case EV_MOUSE_DOWN:
+        if(row_hit(&u,e->x,e->y)<0) s->sliding=0;
         s->mx = e->x;
         s->my = e->y;
         s->down = 1;
@@ -3209,8 +2209,9 @@ static void tick(App *a, unsigned now_ms)
 
     if (!s) return;
     old = s->info.uptime;
-    collect_runtime(&s->info);
-    if (s->info.uptime != old) wm_invalidate();
+    if(s->cat==CAT_SYSTEM || s->cat==CAT_ABOUT) collect_runtime(&s->info);
+    if ((s->cat==CAT_SYSTEM || s->cat==CAT_ABOUT) && s->info.uptime!=old)
+        wm_invalidate();
 
     /* non-blocking Wi-Fi: poll the scan result and the link state */
     wifi_poll(a, now_ms);

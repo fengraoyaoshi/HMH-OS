@@ -37,7 +37,17 @@ static void shell_text(int center, int baseline, const char *str, int size, int 
                     int alpha=((mask[k]*(256-fx)+mask[k+dx]*fx)*(256-fy)+
                                (mask[k+dy]*(256-fx)+mask[k+dy+dx]*fx)*fy)>>16;
                     unsigned *dst=g_screen.px+(size_t)y*g_screen.w+x;
-                    if(alpha) *dst=blend(*dst,pass?0xfaffff:0x041633,pass?alpha:alpha/3);
+                    if(!alpha) continue;
+                    if(big && pass) {
+                        /* Keep the glyph contour bright around a translucent core. */
+                        int stride=a.w;
+                        int core=0;
+                        if((u>>8)>=2 && (v>>8)>=2 && (u>>8)+2<a.w && (v>>8)+2<a.h)
+                            core=(mask[k-2]+mask[k+2]+mask[k-stride*2]+mask[k+stride*2])/4;
+                        int shade=core>180?(core-180)*(85+j*65/h)/100:0;
+                        unsigned ice=blend(0xffffff,0xc8f3ff,shade*2);
+                        *dst=blend(*dst,ice,alpha*(255-shade)/255);
+                    } else *dst=blend(*dst,pass?0xfaffff:0x041633,pass?alpha:alpha/(big?5:3));
                 }
             }
             pen+=scale*a.advance;
@@ -49,56 +59,147 @@ static float unit(float t) { return t<0?0:t>1?1:t; }
 static unsigned mix_rgb(unsigned a,unsigned b,float t) { return blend(a,b,(int)(255*unit(t))); }
 static float bell(float x) { return 1.f/(1.f+x*x); }
 
-/* Refract a blurred sample along the normal of the rounded edge. */
+/* Backdrop glass. Only the curved band needs refraction. The flat area
+ * interpolates the quarter-resolution blur in spans, without a second
+ * framebuffer or a blur pass during animation. */
+static inline unsigned glass_mix(unsigned a,unsigned b,int t)
+{
+    unsigned rb=((a&0xff00ff)*(256-t)+(b&0xff00ff)*t)>>8;
+    unsigned g=((a&0x00ff00)*(256-t)+(b&0x00ff00)*t)>>8;
+    return (rb&0xff00ff)|(g&0x00ff00);
+}
+
+void wm_glass(Canvas *c,int x,int y,int w,int h,int radius,
+              unsigned tone,int opacity,int style)
+{
+    if(w<=0 || h<=0) return;
+    if(!g_wall || g_wall_w!=c->w || g_wall_h!=c->h || !g_wall_blur) {
+        rect_round(c,x,y,w,h,radius,tone);
+        return;
+    }
+    x+=c->ox;
+    y+=c->oy;
+    int left=x<c->cx0?c->cx0:x, right=x+w>c->cx1?c->cx1:x+w;
+    int top=y<c->cy0?c->cy0:y, bottom=y+h>c->cy1?c->cy1:y+h;
+    if(left>=right || top>=bottom) return;
+    int base=style==GLASS_BASE, action=style==GLASS_ACTION;
+    int shell=style==GLASS_SHELL;
+    int r=radius;
+    if(r>w/2) r=w/2;
+    if(r>h/2) r=h/2;
+    int band=base?0:r<10?r:10;
+    int margin=r>band?r:band;
+    float strength=action?1.f:shell?.94f:.62f;
+    float invw=1.f/w,invh=1.f/h;
+    int bw=(c->w+3)/4;
+    int light=theme.panel>0x808080 && !shell;
+    float focus=action ? .16f+.63f*unit((float)y/c->h) : .18f;
+    for(int py=top;py<bottom;py++) {
+        unsigned *row=c->px+(size_t)py*c->w;
+        int j=py-y, edge=j<h-1-j?j:h-1-j;
+        float v=(j+.5f)*invh;
+        /* A sloping softbox reflection fades into the face. */
+        int sheen=base?0:(int)((action?40:shell?44:23)*unit(1-2.4f*v));
+        unsigned dye=glass_mix(tone,0xedfbff,sheen);
+        /* The thicker middle of a card magnifies the background vertically. */
+        int offset=style==GLASS_CARD ? (int)((.5f-v)*(h<140?h*.18f:26.f)) : 0;
+        int sy=py+offset;
+        if(sy<0) sy=0;
+        if(sy>=c->h) sy=c->h-1;
+        const unsigned *p=g_wall_blur+(size_t)(sy>>2)*bw;
+        const unsigned *q=sy/4+1<(c->h+3)/4?p+bw:p;
+        int inset=edge>=r?band:margin;
+        int mid0=x+inset,mid1=x+w-inset;
+        if(mid0<left) mid0=left;
+        if(mid1>right) mid1=right;
+        int flat=edge>=band && mid0<mid1;
+        for(int px=left;px<right;) {
+            if(flat && px==mid0) {
+                int t=(sy&3)*64;
+                int k=px>>2;
+                unsigned a=glass_mix(glass_mix(p[k],q[k],t),dye,opacity);
+                while(px<mid1) {
+                    int stop=(px|3)+1;
+                    if(k+1<bw) k++;
+                    unsigned b=glass_mix(glass_mix(p[k],q[k],t),dye,opacity);
+                    if(!(px&3) && stop<=mid1) {
+                        unsigned m=half_rgb(a,b);
+                        row[px]=a;
+                        row[px+1]=half_rgb(a,m);
+                        row[px+2]=m;
+                        row[px+3]=half_rgb(m,b);
+                        px=stop;
+                    } else {
+                        while(px<stop && px<mid1) {
+                            row[px]=glass_mix(a,b,(px&3)*64);
+                            px++;
+                        }
+                    }
+                    a=b;
+                }
+                continue;
+            }
+            int i=px-x;
+            int side=i<w-1-i?i:w-1-i;
+            float d=(side<edge?side:edge)+.5f;
+            float nx=side<edge?1.f:0.f,ny=1.f-nx;
+            if(side<r && edge<r) {
+                float dx=r-side-.5f,dy=r-edge-.5f;
+                float len=sqrtf(dx*dx+dy*dy);
+                d=r-len;
+                if(d<=-.5f) {px++;continue;}
+                nx=dx/len;
+                ny=dy/len;
+            }
+            if(i<w/2) nx=-nx;
+            if(j<h/2) ny=-ny;
+            float fall=unit(1-d/(band?band:1)),bend=fall*fall;
+            float shift=(shell?34:action?30:46)*bend;
+            int sx=px-(int)(nx*shift),ty=sy-(int)(ny*shift);
+            if(sx<0) sx=0;
+            if(sx>=c->w) sx=c->w-1;
+            if(ty<0) ty=0;
+            if(ty>=c->h) ty=c->h-1;
+            unsigned bg=wall_soft(sx,ty);
+            /* Recover the bright, sharp fold of the wallpaper near the bevel. */
+            if(bend>.02f) bg=glass_mix(bg,wall_color(sx,ty),(int)(220*bend));
+            unsigned color=glass_mix(bg,dye,opacity-(int)(opacity*.56f*bend));
+            float u=(i+.5f)*invw;
+            float key=unit(.43f-.43f*nx-.54f*ny-.46f*u+.18f*v);
+            float back=unit(.68f*nx+.87f*ny+.8f*u-.61f);
+            float glint=unit(key+.9f*back);
+            if(action) glint=unit(.68f*glint+.76f*bell(9*(u-focus)));
+            float shine=strength*(.22f+.78f*glint);
+            color=mix_rgb(color,0x020e36,(light?.10f:.25f)*fall*unit(d-1));
+            color=mix_rgb(color,0xaffaff,shine*(.45f*bell((d-3.3f)*.8f)+.21f*bend));
+            if(action) color=mix_rgb(color,theme.accent,.84f*unit(2.65f-d));
+            color=mix_rgb(color,C_WHITE,unit(1.7f-d)*(.08f+.92f*shine));
+            row[px]=d>=.5f?color:mix_rgb(row[px],color,d+.5f);
+            px++;
+        }
+    }
+}
+
 static void lens(int x,int y,int w,int h,float r,int dark)
 {
     Canvas *c=&g_screen;
-    float hw=w*.5f, hh=h*.5f;
+    /* Soft shadow outside the silhouette, skipping the covered interior. */
+    int rad=(int)(r+.5f);
     for(int j=-3;j<h+8;j++) {
-        if ((unsigned)(y+j)>=(unsigned)c->h) continue;
-        /* Past the rounded rim, shift and glint vanish. The blurred source
-         * changes once every four columns. Keep the exact two blend steps. */
-        int margin=(int)ceilf(fmaxf(r,10.f));
-        int fast=(g_wall_blur && j>=margin && j<h-margin && r>=10.f &&
-                  x+margin>=0 && x+w-margin<=c->w && w>2*margin);
+        if((unsigned)(y+j)>=(unsigned)c->h) continue;
+        float dy=fmaxf(0,fabsf(j+.5f-h*.5f)-h*.5f+rad);
         for(int i=-4;i<w+4;i++) {
-            if(fast && i==margin) {
-                float light=(dark?.07f:.16f)-.10f*(j+.5f-hh)/h;
-                unsigned *row=c->px+(size_t)(y+j)*c->w;
-                for(int k=x+margin;k<x+w-margin;){
-                    int end=(k|3)+1;
-                    if(end>x+w-margin) end=x+w-margin;
-                    unsigned tint=mix_rgb(wall_soft(k,y+j),0x10234d,dark?.65f:.22f);
-                    unsigned fill=mix_rgb(tint,0xe4f6ff,light);
-                    while(k<end) row[k++]=fill;
-                }
-                i=w-margin-1;
-                continue;
+            if(i==rad && w>2*rad && j>=0 && j<h) {i=w-rad-1;continue;}
+            if((unsigned)(x+i)>=(unsigned)c->w) continue;
+            float dx=fmaxf(0,fabsf(i+.5f-w*.5f)-w*.5f+rad);
+            float d=sqrtf(dx*dx+dy*dy)-rad;
+            if(d>0 && d<8) {
+                unsigned *p=c->px+(size_t)(y+j)*c->w+x+i;
+                *p=mix_rgb(*p,0x021337,.32f*unit(1-d/8)*unit(.22f+(float)j/h));
             }
-            if ((unsigned)(x+i)>=(unsigned)c->w) continue;
-            float u=i+.5f-hw,v=j+.5f-hh;
-            float dx=fabsf(u)-hw+r,dy=fabsf(v)-hh+r;
-            float nx=fmaxf(dx,0),ny=fmaxf(dy,0);
-            float len=sqrtf(nx*nx+ny*ny);
-            float d=r-len-fminf(0,fmaxf(dx,dy));
-            unsigned *dst=c->px+(size_t)(y+j)*c->w+x+i;
-            if(d<-.5f) {
-                *dst=mix_rgb(*dst,0x021333,.27f*unit(1+d/8)*unit(.7f+v/h));
-                continue;
-            }
-            if(len>0) { nx=copysignf(nx/len,u); ny=copysignf(ny/len,v); }
-            float rim=unit(1-d/10), shift=15*rim*rim;
-            int sx=x+i-(int)(nx*shift),sy=y+j-(int)(ny*shift);
-            unsigned bg=*dst;
-            if(g_wall_blur && (unsigned)sx<(unsigned)c->w && (unsigned)sy<(unsigned)c->h)
-                bg=wall_soft(sx,sy);
-            unsigned color=mix_rgb(bg,0x10234d,dark?.65f:.22f);
-            float glint=unit(.57f-.30f*nx-.45f*ny);
-            color=mix_rgb(color,0xe4f6ff,(dark?.07f:.16f)-.10f*v/h+.18f*rim*rim*glint);
-            color=mix_rgb(color,C_WHITE,unit(1.55f-d)*(.32f+.6f*glint));
-            *dst=mix_rgb(*dst,color,d+.5f);
         }
     }
+    wm_glass(c,x,y,w,h,rad,dark?0x071735:0xb2dfff,dark?151:54,GLASS_SHELL);
 }
 
 static float box_dist(float x,float y,float w,float h,float r)
@@ -212,12 +313,16 @@ static void tile(int id,int x,int y,int s,int slot)
             float u=(i+.5f)/s,v=(j+.5f)/s;
             float d=-box_dist(u-.5f,v-.5f,.5f,.5f,.255f)*s;
             unsigned color=mix_rgb(pal[id][0],pal[id][1],.81f*v+.19f*u);
-            float shine=unit(.5f-u*.6f-v*.36f);
-            color=mix_rgb(color,C_WHITE,.6f*shine+.10f*unit((.59f-.17f*u-v)*35));
-            color=mix_rgb(color,0xc8ffff,.50f*bell((d-2)*.46f)*v);
-            color=mix_rgb(color,C_WHITE,.33f*bell((d-2)*.65f)*unit(1-u-v));
-            color=mix_rgb(color,0x172451,.26f*bell((d-5)*.42f)*v);
-            color=mix_rgb(color,C_WHITE,unit(1.65f-d)*(.86f-.48f*v));
+            /* A curved softbox and two opposite highlights follow the bevel.
+             * Compute these once per tile size, before rasterizing the glyph. */
+            float bevel=d*65.f/s;
+            float lit=unit(1.21f-u-v),bounce=unit(u+v-.77f);
+            float curve=.20f+.35f*(u-.72f)*(u-.72f)-v;
+            color=mix_rgb(color,0x0a1957,.26f*bell((bevel-5)*.52f));
+            color=mix_rgb(color,0xfaffff,.32f*lit+.16f*unit(curve*90));
+            color=mix_rgb(color,0xb7faff,(.12f+.60f*bounce)*bell((bevel-2)*.70f));
+            color=mix_rgb(color,C_WHITE,.60f*bell((bevel-2)*.8f)*lit);
+            color=mix_rgb(color,C_WHITE,unit(1.72f-d)*(.25f+.73f*(lit+bounce)));
             int red=0,green=0,blue=0;
             for(int k=0;k<4;k++) {
                 float xx=(u-.5f)*100+(k&1?25:-25.f)/s;

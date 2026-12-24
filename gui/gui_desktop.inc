@@ -129,7 +129,8 @@ static int grid_step(void)
     int h=(g_screen.h-TASKBAR_H)/3;
     int w=g_screen.w/(g_screen.w>=760?8:5);
     if(h>w) h=w;
-    return h>164?164:h;
+    /* Keep the hover spring within the 112 px tile cache. */
+    return h>184?184:h;
 }
 static void desk_cell(int idx, int *cx, int *cy, int *cw, int *ch)
 {
@@ -155,7 +156,7 @@ static void draw_desktop_icons(void)
         if(show<=0) continue;
         float opacity=show*(zoom?unit((.90f-openness)*1.6f):1);
         if(opacity<=0) continue;
-        int size=roundf((w*.55f+lift*7)*(.72f+.28f*show)), label=w>=130?17:w>=86?15:12;
+        int size=roundf((w*.55f+lift*7)*(.72f+.28f*show)), label=w>=170?20:w>=130?17:w>=86?15:12;
         int top=y+(h-size-label-9)/2+roundf(28*(1-show)-lift*3);
         if(hot) lens(x+w/10,y+2,w-w/5,h-4,w*.16f,0);
         int left=x+(w-size)/2;

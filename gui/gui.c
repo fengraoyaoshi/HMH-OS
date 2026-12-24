@@ -949,9 +949,11 @@ static int  g_win_x, g_win_y, g_win_w, g_win_h;
 static int  g_quit;
 static int  g_dirty = 1;
 static int  g_fullscreen;
-static int  g_input_kbd = 1, g_input_mouse = 1;
+static int  g_input_kbd = 1, g_input_mouse = 1, g_mouse_keys;
 static int  g_cursor_seen;
 static unsigned g_now;
+static time_t shown_minute;
+static int panel_w,panel_h;
 
 /* taskbar buttons */
 static Button g_tb[MAX_APPS];
@@ -974,6 +976,9 @@ int wm_screen_height(void) { return g_screen.h; }
 int wm_client_width(void) { return g_fullscreen ? g_win_w : g_win_w - 2; }
 int wm_client_height(void) { return g_fullscreen ? g_win_h : g_win_h - TITLEBAR_H - 1; }
 
+static int next_frame;
+unsigned wm_frame_ms(void) { return g_now; }
+void wm_next_frame(void) { next_frame=1; }
 void wm_invalidate(void) { g_dirty = 1; }
 
 static char g_launch_arg[2048];
@@ -1114,11 +1119,20 @@ static void wallpaper_build(int w, int h)
 
 }
 
+/* Normalized coordinates keep thumbnails independent of the output scale. */
+unsigned wm_wall_sample(int u,int v,int soft)
+{
+    if(!g_wall || g_wall_w<=0 || g_wall_h<=0) return theme.bg;
+    int x=(u<0?0:u>1023?1023:u)*g_wall_w/1024;
+    int y=(v<0?0:v>1023?1023:v)*g_wall_h/1024;
+    return soft && g_wall_blur ? wall_soft(x,y) : wall_color(x,y);
+}
+
 static void draw_desktop(void)
 {
     wallpaper_build(g_screen.w, g_screen.h);
     if (g_wall) {
-        if (gui_web_active() && !zoom) {
+        if ((gui_web_active() || (g_active && !strcmp(g_active->id,"settings"))) && !zoom) {
             /* Web always repaints its opaque viewport. Only restore the margins. */
             int w=g_screen.w;
             for(int y=0;y<g_screen.h;y++) {
@@ -1296,7 +1310,8 @@ static void draw_window(void)
 
     /* The window occludes the wallpaper. Cache the blur, and only shade
        the visible perimeter for high throughput web content. */
-    int web=gui_web_active();
+    int prefs=!strcmp(g_active->id,"settings");
+    int web=gui_web_active() || prefs;
     if(web) {
         lens(g_win_x-2,g_win_y-2,g_win_w+4,TITLEBAR_H+8,15,1);
     } else {
@@ -1305,14 +1320,14 @@ static void draw_window(void)
     }
 
     /* title bar: a lighter sheet of glass with a hairline under it */
-    rect_alpha(&g_screen, g_win_x + 1, g_win_y + 1, g_win_w - 2, TITLEBAR_H - 1, C_WHITE, 24);
+    rect_alpha(&g_screen, g_win_x + 1, g_win_y + 1, g_win_w - 2, TITLEBAR_H - 1, C_WHITE, 8);
 
     hline(&g_screen, g_win_x + 1, g_win_y + TITLEBAR_H - 1, g_win_w - 2, theme.border);
 
     /* icon dot */
     rect_round(&g_screen, g_win_x + 12, g_win_y + 11, 8, 8, 4, g_active->icon);
 
-    text(&g_screen, g_win_x + 30, g_win_y + 7, g_active->title, theme.text, 1);
+    text(&g_screen, g_win_x + 30, g_win_y + 7, prefs?"HMH OS":g_active->title, C_WHITE, 1);
 
     /* close button */
     int bx = g_win_x + g_win_w - 26, by = g_win_y + 8;
@@ -1334,6 +1349,19 @@ static void draw_window(void)
          * the glass below keeps showing through after the blend */
         if (!web) rect_alpha(&app_canvas, 0, 0, cw, ch, theme.panel,228);
         if (g_active->draw) g_active->draw(g_active, &app_canvas);
+        if(prefs && g_wall && g_wall_w==g_screen.w && g_wall_h==g_screen.h) {
+            for(int j=0;j<16;j++) for(int i=0;i<16;i++) {
+                int dd=(16-i)*(16-i)+(16-j)*(16-j);
+                if(dd<=225) continue;
+                int sy=cy+ch-1-j;
+                for(int q=0;q<2;q++) {
+                    int sx=q?cx+cw-1-i:cx+i;
+                    if((unsigned)sy>=(unsigned)g_screen.h || (unsigned)sx>=(unsigned)g_screen.w) continue;
+                    unsigned *p=g_screen.px+(size_t)sy*g_screen.w+sx;
+                    *p=blend(*p,wall_color(sx,sy),dd>=256?255:(dd-225)*8);
+                }
+            }
+        }
         if(web) return;
         glass_sheen(&g_screen, cx, cy, cw, ch, 20);
     }
@@ -1358,6 +1386,8 @@ void gui_init(Canvas *screen)
     theme_dark();
     theme_accent(RGB(0, 190, 220));
     lang_load();
+    panel_w=screen->w;
+    panel_h=screen->h;
     disp_load();
     g_active = NULL;
     g_quit = 0;
@@ -1385,6 +1415,7 @@ void gui_event(const Event *e)
     switch (e->type) {
     case EV_MOUSE_MOVE: {
         int last_hover=g_desk_hover;
+        int from_client=g_mouse_y>=client_y() && g_mouse_y<client_y()+wm_client_height();
         int above_dock=g_mouse_y<g_screen.h-TASKBAR_H-8 &&
                        e->y<g_screen.h-TASKBAR_H-8;
         g_mouse_x = e->x;
@@ -1415,13 +1446,22 @@ void gui_event(const Event *e)
             Event ce = *e;
             ce.x = e->x - client_x();
             ce.y = e->y - client_y();
+            int simple=above_dock && saved_h && !g_dirty && !pending_media && !g_fullscreen &&
+                       !animating && !zoom && !capture_window && !intro_running && !intro_pending &&
+                       !strcmp(g_active->id,"settings") && ce.y>=0 && ce.y<wm_client_height()
+                          && ce.x>=0 && ce.x<wm_client_width() && from_client;
             g_active->event(g_active, &ce);
+            if(simple && !g_dirty && !pending_media) {
+                pending_pointer=1;
+                return;
+            }
         }
         g_dirty = 1;
         break;
 
     }
     case EV_MOUSE_DOWN:
+        if(e->button==2) return;
         g_mouse_x = e->x;
         g_mouse_y = e->y;
         g_mouse_down = 1;
@@ -1504,6 +1544,7 @@ void gui_event(const Event *e)
         break;
 
     case EV_MOUSE_UP:
+        if(e->button==2) return;
         g_mouse_down = 0;
         if (g_active) {
             Event ce = *e;
@@ -1539,19 +1580,51 @@ void gui_event(const Event *e)
 
     case EV_TICK:
         if (g_active && g_active->tick) g_active->tick(g_active, e->now_ms);
-        if (!gui_web_active()) g_dirty = 1;
-        else {
-            static unsigned last_ui;
-            if (e->now_ms-last_ui>=500) { last_ui=e->now_ms; g_dirty=1; }
-        }
+        /* Ticks advance app state. Redraw only when a visible value
+         * changes, even during a continuous stream of pointer events. */
+        if (g_active && g_active->dirty) g_dirty=1;
+        if (!g_fullscreen && shown_minute!=time(NULL)/60) g_dirty=1;
         break;
     }
 }
 
-void gui_set_input(int has_keyboard, int has_mouse)
+static unsigned g_pointer_reports;
+void gui_set_input(int keyboards, int pointers)
 {
-    g_input_kbd = has_keyboard;
-    g_input_mouse = has_mouse;
+    if(g_mouse_keys) g_dirty=1;
+    g_input_kbd = keyboards;
+    g_input_mouse = pointers;
+}
+
+void gui_mouse_keys(int enabled)
+{
+    g_mouse_keys=enabled;
+    g_pointer_reports=0;
+    g_dirty=1;
+}
+
+void gui_pointer_report(void)
+{
+    g_pointer_reports++;
+    g_dirty=1;
+}
+
+static void draw_mouse_keys(void)
+{
+    if(!g_mouse_keys) return;
+    char label[192];
+    int small=g_screen.w<750,zh=lang()==LANG_ZH;
+    const char *format=small?
+        (zh?"F8  键盘 %d  指针 %d  事件 %u  方向键 / 回车 / Esc":
+            "F8  Kbd %d  Ptr %d  Events %u   Arrows / Enter / Esc"):
+        (zh?"F8  键盘 %d   指针 %d   鼠标事件 %u    方向键移动   Shift 微调   回车点击   Esc 退出":
+            "F8  Kbd %d  Pointer %d  Events %u    Arrows move   Shift fine   Enter click   Esc exit");
+    snprintf(label,sizeof label,format,g_input_kbd,g_input_mouse,g_pointer_reports);
+    int w=small?500:736;
+    if(w>g_screen.w-12) w=g_screen.w-12;
+    int y=g_mouse_y<58?g_screen.h-48:10;
+    rect_round(&g_screen,(g_screen.w-w)/2,y,w,34,14,RGB(17,41,67));
+    text_center(&g_screen,g_screen.w/2,y+8,label,RGB(236,246,255),1);
 }
 
 int sys_input_ready(void) { return g_input_kbd ? 1 : 0; }
@@ -1600,7 +1673,7 @@ static void draw_cursor(void)
 /* ---------------------------------------------------------------- */
 /* display settings: render resolution and frame rate                */
 /* ---------------------------------------------------------------- */
-static int g_disp_mode = DISP_NATIVE;
+static int g_disp_mode = DISP_AUTO;
 static int g_disp_hz = 60;
 static int g_disp_gen = 1;
 
@@ -1610,6 +1683,7 @@ static const struct { const char *name; int w, h; unsigned color; } g_disp_prese
     { "1080p",  1920, 1080, RGB(190, 120, 240) },
     { "2K",     2560, 1440, RGB(240, 160, 90)  },
     { "Native",    0,    0, RGB(150, 160, 175) },
+    { "Auto",      0,    0, RGB(70, 210, 218) },
 };
 
 int disp_mode(void) { return g_disp_mode; }
@@ -1622,16 +1696,36 @@ const char *disp_name(int idx)
     return g_disp_presets[idx].name;
 }
 
+/* Keep the scanout at its preferred mode. Every logical preset follows
+ * its aspect ratio, including 4:3, 16:10, portrait and ultrawide screens.
+ * Never supersample a smaller output. Auto uses integer HiDPI scaling. */
+void disp_geometry(int mode,int pw,int ph,int *w,int *h)
+{
+    if(pw<1 || ph<1) { *w=640; *h=480; return; }
+    *w=pw; *h=ph;
+    if(mode==DISP_AUTO) {
+        int scale=pw/1920;
+        if(scale>ph/1080) scale=ph/1080;
+        if(pw>=2560 && ph>=1440 && scale<2) scale=2;
+        if(scale>1) { *w=(pw+scale/2)/scale; *h=(ph+scale/2)/scale; }
+    } else if(mode>=0 && mode<DISP_NATIVE) {
+        int target=g_disp_presets[mode].h;
+        if(target>=ph) return;
+        int width=(int)(((long long)pw*target+ph/2)/ph);
+        if(width>=480) { *w=width; *h=target; }
+    }
+}
 int disp_preset_w(int idx)
 {
-    if (idx < 0 || idx >= DISP_PRESETS) idx = DISP_NATIVE;
-    return g_disp_presets[idx].w;
+    int w,h;
+    disp_geometry(idx,panel_w,panel_h,&w,&h);
+    return w;
 }
-
 int disp_preset_h(int idx)
 {
-    if (idx < 0 || idx >= DISP_PRESETS) idx = DISP_NATIVE;
-    return g_disp_presets[idx].h;
+    int w,h;
+    disp_geometry(idx,panel_w,panel_h,&w,&h);
+    return h;
 }
 
 unsigned disp_preset_color(int idx)
@@ -1642,13 +1736,7 @@ unsigned disp_preset_color(int idx)
 
 void disp_resolve(int fb_w, int fb_h, int *w, int *h)
 {
-    if (g_disp_mode == DISP_NATIVE || g_disp_mode < 0 || g_disp_mode >= DISP_PRESETS) {
-        *w = fb_w;
-        *h = fb_h;
-        return;
-    }
-    *w = g_disp_presets[g_disp_mode].w;
-    *h = g_disp_presets[g_disp_mode].h;
+    disp_geometry(g_disp_mode,fb_w,fb_h,w,h);
 }
 
 void disp_save(void)
@@ -1681,7 +1769,8 @@ static void disp_load(void)
     if (!f) return;
     int m = DISP_NATIVE, hz = 60;
     if (fscanf(f, "%d %d", &m, &hz) == 2) {
-        if (m >= 0 && m < DISP_PRESETS) g_disp_mode = m;
+        if (m >= 0 && m < DISP_PRESETS)
+            g_disp_mode=m<DISP_NATIVE && disp_preset_h(m)==panel_h ? DISP_NATIVE : m;
         if (hz == 60 || hz == 90 || hz == 120) g_disp_hz = hz;
     }
     fclose(f);
@@ -1690,8 +1779,9 @@ static void disp_load(void)
 void disp_set_mode(int m)
 {
     if (m < 0 || m >= DISP_PRESETS || m == g_disp_mode) return;
+    if(disp_preset_w(m)!=disp_preset_w(g_disp_mode) ||
+       disp_preset_h(m)!=disp_preset_h(g_disp_mode)) g_disp_gen++;
     g_disp_mode = m;
-    g_disp_gen++;
     disp_save();
     g_dirty = 1;
 }
@@ -1735,7 +1825,7 @@ int gui_frame(unsigned now_ms)
      * scene transitions, input and geometry changes require a full render. */
     int media=pending_media;
     pending_media=0;
-    if(media && !pending_pointer && !g_dirty && !animating && !zoom && !intro_running &&
+    if(media && !g_mouse_keys && !pending_pointer && !g_dirty && !animating && !zoom && !intro_running &&
        !intro_pending && !g_power_menu && !g_fullscreen && !capture_window &&
        g_active && !strcmp(g_active->id,"wave")) {
         Canvas app=g_screen;
@@ -1753,8 +1843,9 @@ int gui_frame(unsigned now_ms)
         }
     }
     gui_shadow_restore();
-    if(pending_pointer && !g_dirty && !animating && !zoom && !intro_running &&
-       !intro_pending && !g_active && !g_power_menu && saved_h) {
+    if(pending_pointer && !g_mouse_keys && !g_dirty && !animating && !zoom && !intro_running &&
+       !intro_pending && !media && !g_power_menu && saved_h &&
+       (!g_active || (!g_fullscreen && !strcmp(g_active->id,"settings")))) {
         damage[0]=(GuiDamage){saved_x,saved_y,saved_w,saved_h};
         for(int i=0;i<saved_h;i++)
             memcpy(g_screen.px+(size_t)(saved_y+i)*g_screen.w+saved_x,under_cursor[i],saved_w*4);
@@ -1765,6 +1856,7 @@ int gui_frame(unsigned now_ms)
         return 1;
     }
     pending_pointer=0;
+    next_frame=0;
     motion_step(now_ms);
     if(capture_window) {
         for(int y=0;y<g_screen.h;y++) wall_row(g_screen.px+(size_t)y*g_screen.w,y,0,g_screen.w);
@@ -1776,10 +1868,12 @@ int gui_frame(unsigned now_ms)
     if(zoom) motion_blit();
     else draw_window();
     if(!zoom && g_backbuf){ free(g_backbuf); g_backbuf=NULL; }
+    if(!g_fullscreen) shown_minute=time(NULL)/60;
     draw_taskbar();
     draw_power_menu();
+    draw_mouse_keys();
     draw_cursor();
-    g_dirty = 0;
+    g_dirty = next_frame;
 
     if (g_active) g_active->dirty = 0;
     return 1;

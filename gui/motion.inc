@@ -109,8 +109,8 @@ static void motion_step(unsigned now)
     float dt=fminf(.05f,(now-last_motion)*.001f);
     last_motion=now;
     if(!zoom && outgoing) {free(outgoing); outgoing=NULL;}
-    if(g_fullscreen) return;
     animating=0;
+    if(g_fullscreen) return;
     if(intro_pending) {intro_pending=0; intro_running=1; intro_start=now;}
     if(intro_running) {
         intro_running=0;
@@ -121,8 +121,9 @@ static void motion_step(unsigned now)
         }
     }
     if(zoom) {
-        float t=unit((now-zoom_start)/(zoom_to?300.f:235.f));
-        float u=zoom_to?1-(1-t)*(1-t)*(1-t)*(1-t):t*t*(3-2*t);
+        float t=unit((now-zoom_start)/(zoom_to?268.f:212.f));
+        /* A short acceleration, followed by a long soft landing. */
+        float u=zoom_to ? 1-(1-t)*(1-t)*(1-t)*(1+3*t) : t*t*(3-2*t);
         openness=zoom_from+(zoom_to-zoom_from)*u;
         if(t>=1) {zoom=capture_window=0; free(outgoing); outgoing=NULL;}
     }
@@ -148,12 +149,12 @@ static void motion_blit(void)
     int sw=g_win_w+6,sh=g_win_h+6;
     if(outgoing) {
         /* Switching from the dock keeps the window in place. */
-        int shift=roundf((1-t)*sw*.05f);
+        int shift=roundf((1-t)*18);
         int amount=roundf(t*255);
         for(int y=g_win_y-3;y<g_win_y-3+sh;y++) {
             size_t off=(size_t)y*g_screen.w+g_win_x-3;
-            for(int x=0;x<shift;x++)
-                g_screen.px[off+x]=blend(outgoing[off+x],wall_color(g_win_x-3+x,y),amount);
+            /* Slide incoming content, never leave a strip of exposed wallpaper. */
+            memcpy(g_screen.px+off,outgoing+off,(size_t)shift*4);
             pix_mix(g_screen.px+off+shift,outgoing+off+shift,g_backbuf+off,sw-shift,amount);
         }
         return;
@@ -161,7 +162,7 @@ static void motion_blit(void)
     int w=roundf(42+(sw-42)*t),h=roundf(42+(sh-42)*t);
     int x0=roundf((anchor_x-21)*(1-t)+(g_win_x-3)*t);
     int y0=roundf((anchor_y-21)*(1-t)+(g_win_y-3)*t-32*t*(1-t));
-    int rad=roundf(11+6*t);
+    int rad=roundf(13+4*t+30*t*(1-t));
     unsigned alpha=(unsigned)(255*unit(t*3));
     unsigned long long step=((unsigned long long)sw<<32)/w;
     for(int y=0;y<h;y++) {

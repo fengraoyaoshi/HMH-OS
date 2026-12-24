@@ -4,9 +4,11 @@
 
 [![Desktop preview](https://github.com/fengraoyaoshi/HMH-OS/actions/workflows/preview.yml/badge.svg)](https://github.com/fengraoyaoshi/HMH-OS/actions/workflows/preview.yml) · [20-second tour](docs/tour.mp4) · [Run it](#try-it-on-linux) · [Wave internals](docs/wave.md) · [Measurements](docs/performance.md) · [Apache-2.0](LICENSE) · [中文概要](#中文概要)
 
-![Wave Studio playing an H.264 calibration movie with WebVTT subtitles, an HTML button and a JavaScript time display in QEMU](docs/wave.png)
+[![Settings showing the wallpaper through a glass sidebar, a selected category and two system information cards](docs/glass.png)](docs/glass.mp4)
 
-[Watch the desktop recording](docs/tour.mp4) (1.2 MB). The video follows a click on the Dock into a scripted player, a subtitle change, fullscreen playback and an illustrated article.
+[Watch the 8-second Settings replay](docs/glass.mp4) · [See the Wave player](docs/wave.png)
+
+The replay runs the desktop event loop at 1024 × 640 with a fixed clock and sample system information. Watch the highlight change direction when a second key arrives mid-transition. The [glass renderer](gui/liquid.inc) samples a blurred copy of the wallpaper across each panel and bends the image near its edges. It runs entirely on the CPU.
 
 HMH OS is an experiment in how far a CPU-rendered desktop can go on a small machine. The desktop reads Linux input events, draws glass panels, text and animation in C, and presents through DRM/KMS or fbdev. Fourteen hand-written x86-64 SSE2 routines handle the most repetitive work. A C path runs the same tests.
 
@@ -40,6 +42,18 @@ make bench
 ```
 
 ![HMH desktop with eight app icons, a clock and a floating Dock running on a 1024 by 768 display in QEMU](docs/qemu.png)
+
+### Explore the glass desktop
+
+In a booted guest, open **Settings → Display** and compare the panel and render sizes. Auto renders a 3840 × 2160 panel at 1920 × 1080. Press **5** to use native resolution or **6** to return to Auto. Press **F8** on Linux to see detected keyboards and pointers, move the cursor with the arrow keys and click with Enter. Esc exits keyboard control.
+
+To reproduce the [Settings replay](tests/settings.c) after `make desktop-test`, install the FFmpeg command-line tools and run the following from the repository root. The command encodes 246 frames at 30 fps. The replay tests animation and clipping independently of display refresh.
+
+```sh
+TZ=UTC ./build/settings-test 1024 640 frames | \
+  ffmpeg -v error -f rawvideo -pix_fmt bgra -s 1024x640 -r 30 -i - \
+  -c:v libx264 -crf 16 -pix_fmt yuv420p -movflags +faststart -an build/glass.mp4
+```
 
 ## Boot the QEMU demo
 
@@ -123,6 +137,8 @@ The [HMH OS authors](NOTICE) license the original HMH OS code, including Wave, u
 ## 中文概要
 
 HMH OS 是面向 x86-64 电脑的实验性 Linux 桌面。窗口、玻璃效果、文字和动画通过 CPU 绘制，14 个 SSE2 汇编函数加速像素、音频和视频处理。Wave 自研网页解析、布局、绘制和音视频调度，使用 QuickJS、FFmpeg、dav1d、libcurl 和 ALSA。
+
+[观看设置动效](docs/glass.mp4)。侧栏、选中项和卡片共享模糊壁纸缓存，圆角边缘单独计算折射。进入「设置 → 显示」后按 5 切换原生分辨率，按 6 恢复自动缩放。Linux 下按 F8 可用方向键移动光标，回车点击，Esc 退出。
 
 运行 `make check desktop-test` 可以先看桌面。完整网页和音视频体验请按上面的 Alpine 步骤构建 `make run-media`。也可用 `python3 scripts/wave-vm.py --kernel "$KERNEL" 视频.mp4` 离线试播自己的文件。按空格播放，I 查看帧数，F 全屏，C 开关字幕，V 换字幕轨。网络演示只适合可信内容，当前不支持 DRM、MSE、WebRTC、WebGL 或云原神。
 

@@ -1103,7 +1103,16 @@ static void tick(App *a,unsigned now)
 {
     WaveUI *u=a->state;
     if(!u) return;
+    unsigned prev=u->now;
     u->now=now;
+    /* Background ticks do not invalidate the entire page. */
+    int caret=(u->editing || u->finding || u->field>=0) && !u->selected;
+    int waiting=u->player.mem && !u->failed && !u->finished && (!u->tracks || u->buffering);
+    if((caret && (((now/500)^(prev/500))&1u)) ||
+       ((u->loading || waiting) && now/100!=prev/100) ||
+       (*u->message && (int)(u->notice_until-prev)>0 && (int)(u->notice_until-now)<=0) ||
+       (u->fillscreen && prev-u->last_input<=2300 && now-u->last_input>2300))
+        wm_invalidate();
     if(u->fillscreen && !wm_fullscreen()) {u->fillscreen=0;u->invalid_layout=1;}
     wave_viewport(u);
     page_tick(u);
