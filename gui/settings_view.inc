@@ -15,14 +15,14 @@ static void label_at(Canvas *c,int x,int cy,int w,const char *str,unsigned col,i
     if(!str || w<1) return;
     const char *t=tr(str);
     int flags=bold?W_BOLD:0;
-    int tw=wave_measure(t,sz,flags);
-    if(tw>w && sz>13) {sz-=2;tw=wave_measure(t,sz,flags);}
+    int tw=ui_measure(t,sz,flags);
+    if(tw>w && sz>13) {sz-=2;tw=ui_measure(t,sz,flags);}
     char shortened[256];
     if(tw>w && *t) {
-        int pos=0,total=wave_measure("...",sz,flags);
+        int pos=0,total=ui_measure("...",sz,flags);
         const char *p=t;
         while(*p && pos<249) {
-            int step=wave_advance(wave_codepoint(&p),sz,flags);
+            int step=ui_advance(ui_codepoint(&p),sz,flags);
             if(total+step>w || p-t>249) break;
             total+=step;
             pos=(int)(p-t);
@@ -34,7 +34,7 @@ static void label_at(Canvas *c,int x,int cy,int w,const char *str,unsigned col,i
     }
     int offset=align==1?(w-tw)/2:align==2?w-tw:0;
     if(offset<0) offset=0;
-    wave_label(c,x+offset,cy-sz/2,w-offset,t,col,sz,flags);
+    ui_label(c,x+offset,cy-sz/2,w-offset,t,col,sz,flags);
 }
 static void tile_fill(Canvas *c,int x,int y,int w,int h,int r,unsigned bg,unsigned rim)
 {
@@ -141,9 +141,27 @@ static float ease_at(const Settings *s,unsigned now)
     float k=1-elapsed/205.f;
     return 1-k*k*k;
 }
-static float selection_position(const Settings *s,unsigned now)
+/* Closed-form damped spring in row units. Reversals inherit the current
+ * velocity, with travel bounded at the first and last row. */
+enum { SLIDE_MS=390, RELEASE_MS=380 };
+static float selection_position(const Settings *s,unsigned now,float *velocity)
 {
-    return s->row_from+(s->cat-s->row_from)*ease_at(s,now);
+    unsigned elapsed=now-s->transition;
+    if(!s->sliding || elapsed>=SLIDE_MS) { *velocity=0; return s->cat; }
+    float t=elapsed*.001f;
+    float d=s->row_from-s->cat,a=(s->row_velocity+18*d)/14;
+    float decay=expf(-18*t),co=cosf(14*t),si=sinf(14*t);
+    float offset=decay*(d*co+a*si);
+    *velocity=14*decay*(a*co-d*si)-18*offset;
+    return fmaxf(-.05f,fminf(CAT_COUNT-1+.05f,s->cat+offset));
+}
+static GlassFlow released(const Settings *s,int w)
+{
+    unsigned age=wm_frame_ms()-s->picked;
+    if(!s->pulsing || age>=RELEASE_MS) return (GlassFlow){0};
+    float t=(float)age/RELEASE_MS;
+    float power=sinf(t*3.141593f);
+    return (GlassFlow){w*(1.30f*t-.15f),w*.36f,power,5*power};
 }
 static int hover_id(const Ui *u,const Settings *s,int x,int y)
 {
@@ -184,10 +202,26 @@ static void navigation(Canvas *c,const Ui *u,Settings *s)
     int hot=row_hit(u,s->mx,s->my);
     if(hot>=0 && hot!=s->cat)
         wm_glass(c,x,u->row_y+pitch*hot,w,rh,rh/2,tint(top,theme.text,26),146,GLASS_CARD);
-    int sy=u->row_y+(int)roundf(pitch*selection_position(s,wm_frame_ms()));
+    unsigned now=wm_frame_ms();
+    float velocity;
+    float pos=selection_position(s,now,&velocity);
+    int sy=u->row_y+(int)roundf(pitch*pos);
+    float t=s->sliding?(now-s->transition)/(float)SLIDE_MS:1;
+    float dir=s->cat>=s->row_from?1.f:-1.f;
+    float wave=t>=1?0:sinf(3.141593f*t);
+    float speed=tanhf(velocity*.10f);
+    int tail=(int)roundf(rh*.52f*fabsf(speed));
+    int pinch=(int)roundf(w*.047f*fabsf(speed));
+    int width=w-2*pinch;
+    int height=rh+tail;
+    if(velocity>0) sy-=tail;
+    if(sy<u->row_y-4) sy=u->row_y-4;
+    int max_y=u->row_y+pitch*(CAT_COUNT-1)+rh+4-height;
+    if(sy>max_y) sy=max_y;
     unsigned fill=tint(top,theme.accent,s->light?63:83);
-    int stretch=(int)(sinf(ease_at(s,wm_frame_ms())*3.141593f)*smaller(6,rh/7));
-    wm_glass(c,x,sy-stretch,w,rh+2*stretch,rh/2,fill,173,GLASS_ACTION);
+    GlassFlow flow={width*(.5f+dir*(t-.5f)*1.28f),width*.39f,wave,
+                    wave*rh*.20f*(1-1.6f*t)};
+    wm_flow_glass(c,x+pinch,sy,width,height,height/2,fill,173,GLASS_ACTION,flow);
     for(int i=0;i<CAT_COUNT;i++) {
         int cy=u->row_y+i*pitch+rh/2;
         int size=smaller(rh-6,side<185?22:28);
@@ -215,7 +249,7 @@ static void data_rows(Canvas *c,int x,int y,int w,int pitch,const char **labels,
     int font=pitch<29?13:w<390?14:16;
     for(int i=0;i<n;i++) {
         int cy=y+i*pitch+pitch/2;
-        int space=smaller(w/2,wave_measure(tr(labels[i]),font,0)+12);
+        int space=smaller(w/2,ui_measure(tr(labels[i]),font,0)+12);
         label_at(c,x+pad,cy,space,labels[i],dim(),font,0,0);
         label_at(c,x+pad+space,cy,w-space-pad*2,values[i],theme.text,font,0,2);
         if(i) rect_alpha(c,x+pad,y+i*pitch,w-2*pad,1,theme.text,39);
@@ -225,7 +259,7 @@ static void overview(Canvas *c,const Ui *u,const Settings *s)
 {
     const Info *n=&s->info;
     int x=u->content_x,y=u->content_y,w=u->content_w,room=u->card_h+u->card_y-y;
-    char up[48],procs[24],id[160];
+    char up[48],procs[24],id[176];
     fmt_uptime(up,sizeof up,n->uptime);
     snprintf(procs,sizeof procs,"%d",n->procs);
     snprintf(id,sizeof id,"%s    /    %s",n->host,n->arch);
@@ -251,13 +285,16 @@ static void overview(Canvas *c,const Ui *u,const Settings *s)
     data_rows(c,x,y,col,pitch,names,vals,4);
     data_rows(c,wide?x+col+gap:x,wide?y:y+pitch*4+gap,col,pitch,names+4,vals+4,4);
 }
-static void choice(Canvas *c,int x,int y,int w,int h,int checked,int hover,int pressed)
+static void choice(Canvas *c,const Settings *s,int x,int y,int w,int h,int checked,int hover,int pressed,int active)
 {
     int light=theme.panel>0x808080;
     unsigned fill=light?0xffffff:0x172243;
     if(checked) fill=tint(fill,theme.accent,light?89:106);
     if(hover||pressed) fill=tint(fill,theme.accent,pressed?65:24);
-    wm_glass(c,x,y,w,h,smaller(21,h/2),fill,checked?193:164,checked?GLASS_ACTION:GLASS_CARD);
+    GlassFlow pulse=checked && active?released(s,w):(GlassFlow){0};
+    if(pressed) pulse=(GlassFlow){s->mx-x,w*.35f,.75f,-4.f};
+    wm_flow_glass(c,x,y,w,h,smaller(21,h/2),fill,checked?193:164,
+                  checked?GLASS_ACTION:GLASS_CARD,pulse);
 }
 static void selected_dot(Canvas *c,int x,int y)
 {
@@ -273,7 +310,7 @@ static void appearance(Canvas *c,const Ui *u,Settings *s)
         int bx=b->x,by=b->y,bw=b->w,bh=b->h,active=(i==s->light);
         int hot=ui_button_hit(b,s->mx,s->my);
         int pressed=s->down && hot && s->press_id==(i?PRESS_LIGHT:PRESS_DARK);
-        choice(c,bx,by,bw,bh,active,hot,pressed);
+        choice(c,s,bx,by,bw,bh,active,hot,pressed,s->pulse_id==PRESS_DARK || s->pulse_id==PRESS_LIGHT);
         int p=bh>=105?12:7;
         int h=bh-p-34;
         if(h>18) {
@@ -296,11 +333,14 @@ static void appearance(Canvas *c,const Ui *u,Settings *s)
     int hot=swatch_hit(u,s->mx,s->my);
     for(int i=0;i<6;i++) {
         int cx=u->swatch_x0+u->swatch_step*i;
-        int radius=r+(i==s->accent_idx?(int)(5*press_pulse(s)):0)+(hot==i?(s->down?-1:2):0);
+        int radius=r+(i==s->accent_idx && s->pulse_id==PRESS_SWATCH?(int)(5*press_pulse(s)):0)+(hot==i?(s->down?-1:2):0);
         if(i==s->accent_idx) {
             dot(c,cx,cy,radius+5,ACCENTS[i]);dot(c,cx,cy,radius+3,theme.panel);
         }
-        wm_glass(c,cx-radius,cy-radius,2*radius+1,2*radius+1,radius,ACCENTS[i],238,GLASS_SHELL);
+        GlassFlow glint=i==s->accent_idx && s->pulse_id==PRESS_SWATCH?released(s,2*radius+1):(GlassFlow){0};
+        glint.lift*=.4f;
+        wm_flow_glass(c,cx-radius,cy-radius,2*radius+1,2*radius+1,radius,
+                      ACCENTS[i],238,GLASS_SHELL,glint);
         if(i==s->accent_idx) check_mark(c,cx,cy,swatch_ink(ACCENTS[i]));
         if(cy+r+38<u->h-12 && u->swatch_step>=64)
             label_at(c,cx-u->swatch_step/2,cy+r+23,u->swatch_step,ACCENT_NAMES[i],dim(),13,0,1);
@@ -315,7 +355,7 @@ static void display_page(Canvas *c,const Ui *u,const Settings *s)
         int tx=u->disp_tile_x[i],ty=u->disp_tile_y,tw=u->disp_tile_w,th=u->disp_tile_h;
         if(tx<0) continue;
         int sel=i==mode,small=tw<81;
-        choice(c,tx,ty,tw,th,sel,i==idx,i==idx && s->down);
+        choice(c,s,tx,ty,tw,th,sel,i==idx,i==idx && s->down,s->pulse_id==PRESS_DISP_PRESET);
         if(th>=90 && tw>=64) {
             int mh=th-64;
             int mw=smaller(tw-22,mh*16/10);
@@ -328,7 +368,7 @@ static void display_page(Canvas *c,const Ui *u,const Settings *s)
         label_at(c,tx+1,cy,tw-2,disp_name(i),theme.text,small?12:16,sel,1);
         char val[48];
         snprintf(val,sizeof val,"%dx%d",disp_preset_w(i),disp_preset_h(i));
-        if(wave_measure(val,12,0)>tw-4) snprintf(val,sizeof val,"%dp",disp_preset_h(i));
+        if(ui_measure(val,12,0)>tw-4) snprintf(val,sizeof val,"%dp",disp_preset_h(i));
         label_at(c,tx+1,cy+18,tw-2,val,dim(),small?11:13,0,1);
     }
     int hy=u->disp_hz_y,hh=u->disp_hz_h;
@@ -338,7 +378,7 @@ static void display_page(Canvas *c,const Ui *u,const Settings *s)
         int bx=u->disp_hz_x[j],bw=u->disp_hz_w;
         int on=disp_hz()==HZ_CHOICES[j];
         int dy=on?(int)(3*press_pulse(s)):0;
-        choice(c,bx,hy-dy,bw,hh+2*dy,on,j==hover,j==hover && s->down);
+        choice(c,s,bx,hy-dy,bw,hh+2*dy,on,j==hover,j==hover && s->down,s->pulse_id==PRESS_DISP_HZ);
         label_at(c,bx,hy+hh/2,bw,HZ_LABELS[j],theme.text,14,on,1);
     }
     int y=hy+hh+(hh<40?12:24);
@@ -359,7 +399,12 @@ static void network_page(Canvas *c,const Ui *u,const Settings *s)
 {
     const Info *n=&s->info;
     const char *names[]={"Interface","State","IPv4 address","Netmask","MAC address","Gateway","DNS server 1","DNS server 2"};
-    const char *vals[]={n->ifname,n->link_up?"Up":"Down",n->ip,n->mask,n->mac,n->gw,n->dns1,n->dns2};
+    int zh=lang()==LANG_ZH;
+    const char *state=!n->link_up?(zh?"无链路":"No link"):
+        n->ip[0]=='-'?(zh?"等待地址":"Awaiting IP"):
+        n->gw[0]=='-'?(zh?"无默认路由":"No route"):
+        n->dns1[0]=='-'?(zh?"未配置 DNS":"DNS missing"):(zh?"网络已配置":"Configured");
+    const char *vals[]={n->ifname,state,n->ip,n->mask,n->mac,n->gw,n->dns1,n->dns2};
     int pitch=smaller(54,(u->card_h+u->card_y-u->content_y-14)/8);
     data_rows(c,u->content_x,u->content_y,u->content_w,pitch,names,vals,5);
     data_rows(c,u->content_x,u->content_y+5*pitch+14,u->content_w,pitch,names+5,vals+5,3);
@@ -392,10 +437,10 @@ static void language_page(Canvas *c,const Ui *u,const Settings *s)
     for(int i=0;i<2;i++) {
         int x=u->lang_x[i],y=u->lang_y,w=u->lang_w,h=u->lang_h;
         int hot=lang_hit(u,s->mx,s->my)==i,on=(lang()==LANG_ZH)==i;
-        choice(c,x,y,w,h,on,hot,hot && s->down);
+        choice(c,s,x,y,w,h,on,hot,hot && s->down,1);
         label_at(c,x,y+h/2-13,w,i?"文":"Aa",theme.text,32,1,1);
         const char *name=i?"简体中文":"English";
-        wave_label(c,x+(w-wave_measure(name,16,0))/2,y+h/2+10,w,name,dim(),16,0);
+        ui_label(c,x+(w-ui_measure(name,16,0))/2,y+h/2+10,w,name,dim(),16,0);
         if(on) selected_dot(c,x+w-19,y+18);
     }
 }
@@ -404,7 +449,7 @@ static void about_page(Canvas *c,const Ui *u,const Settings *s)
     int x=u->content_x,y=u->content_y,w=u->content_w;
     int pitch=smaller(50,(u->reboot_btn.y-y-18)/5);
     const char *labels[]={"HMH OS","Kernel","Architecture","Credits","Font"};
-    const char *vals[]={"0.2",s->info.kernel,s->info.arch,"HMH OS contributors","IBM VGA 8x16"};
+    const char *vals[]={"0.3.0",s->info.kernel,s->info.arch,"HMH OS contributors","Noto Sans SC"};
     data_rows(c,x,y,w,pitch,labels,vals,5);
     Button b=u->reboot_btn;
     b.hot=ui_button_hit(&b,s->mx,s->my);
@@ -420,11 +465,16 @@ static void draw(App *a,Canvas *c)
     layout(&box,s);
     const Ui *u=&box;
     float progress=ease_at(s,wm_frame_ms());
-    if(s->pulsing && wm_frame_ms()-s->picked>=220) s->pulsing=0;
+    if(s->pulsing && wm_frame_ms()-s->picked>=RELEASE_MS) s->pulsing=0;
     if(s->pulsing) wm_next_frame();
-    if(progress<1) wm_next_frame();
+    if(s->sliding && wm_frame_ms()-s->transition<SLIDE_MS) wm_next_frame();
     else s->sliding=0;
-    wm_glass(c,0,0,u->w,u->h,0,s->light?0xf3f6ff:0x060d29,s->light?159:148,GLASS_BASE);
+    float phase=s->sliding?(wm_frame_ms()-s->transition)/(float)SLIDE_MS:1;
+    float direction=s->cat>=s->row_from?1.f:-1.f;
+    GlassFlow tide={u->h*(.5f+direction*(phase-.5f)*1.36f),u->h*.23f,
+                    sinf(3.141593f*phase),direction*26};
+    wm_flow_glass(c,0,0,u->w,u->h,0,s->light?0xf3f6ff:0x060d29,
+                  s->light?159:148,GLASS_BASE,tide);
     /* Side and bottom reflections continue the titlebar around the sheet. */
     rect_alpha(c,0,0,1,u->h-14,0xeeffff,143);
     rect_alpha(c,u->w-1,0,1,u->h-14,0xeeffff,98);
@@ -450,5 +500,4 @@ static void draw(App *a,Canvas *c)
         label_at(&body,x,y+u->card_h-21,w,wifi_available()?"Up/Down pick a network, Enter connects, S rescans, Esc cancels.":"No wireless adapter: check dmesg | grep iwlwifi and the BIOS/UEFI setting.",dim(),13,0,0);
         break;
     }
-    if(progress<1) rect_alpha(c,x,0,w,u->h,theme.panel,(int)(95*(1-progress)));
 }

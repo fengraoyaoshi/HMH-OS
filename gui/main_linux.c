@@ -702,6 +702,10 @@ static int drm_open(void)
                 break;
             }
         }
+        if(getenv("HMH_VM_2K")) {
+            for(j=0;j<conn.count_modes && j<mcount && j<DRM_MAX_MODES;j++)
+                if(cmodes[j].hdisplay==2560 && cmodes[j].vdisplay==1440) {pick=(int)j;break;}
+        }
         if (pick < 0 || pick >= DRM_MAX_MODES)
             pick = (first >= 0 && first < DRM_MAX_MODES) ? first : -1;
         if (pick >= 0) {
@@ -960,13 +964,61 @@ static void ptr_map(int *x, int *y)
 
 /* copy (+ scale / colour convert) the logical surface onto the framebuffer
    (or the current DRM buffer), then show it */
-static void fb_present(void)
+#ifndef HMH_HOST
+static int flush_unavailable;
+static unsigned *vm_drag_target(void)
+{
+    if(!g_drm_active || g_drm.flip_broken || flush_unavailable || g_direct ||
+       g_fb_bpp!=32 || g_lw!=g_fb_w || g_lh!=g_fb_h) return NULL;
+    struct drm_buf *front=&g_drm.buf[1-g_drm.cur];
+    return front->pitch==(size_t)g_lw*4 ? front->map : NULL;
+}
+#endif
+
+static void fb_present(int in_place)
 {
     if (!g_direct) {
         GuiDamage changes[2];
         int count=gui_damage_rects(changes);
         ScanSurface dst={(uint8_t *)g_fb,g_fb_line,g_dst_x,g_dst_y,g_dst_w,g_dst_h,
                          g_fb_bpp,g_xmap};
+#ifndef HMH_HOST
+        /* Virtio can flush small regions on the displayed dumb buffer.
+         * Full scenes still page flip. Keep both buffers' damage histories. */
+        static int reported;
+        /* Wave's media/canvas repaint supplies one clip. Cursor and
+         * window moves supply two. Forward exactly those initialized. */
+        if((count==1 || count==2) && g_drm_active && !g_drm.flip_broken && !flush_unavailable &&
+           g_lw==g_fb_w && g_lh==g_fb_h && getenv("HMH_VM_2K")) {
+            struct dirty_cmd {uint32_t fb,flags,color,n; uint64_t clips;};
+            struct clip {uint16_t x1,y1,x2,y2;} box[2];
+            for(int i=0;i<count;i++) {
+                GuiDamage b=changes[i];
+                box[i]=(struct clip){b.x,b.y,b.x+b.w,b.y+b.h};
+            }
+            struct drm_buf *front=&g_drm.buf[1-g_drm.cur];
+            ScanSurface visible=dst;
+            visible.pixels=(uint8_t *)front->map;
+            visible.pitch=front->pitch;
+            if(in_place) scan_history=(ScanHistory){0};
+            else scan_present(&scan_history,visible,g_render,g_lw,g_lh,changes,count);
+            struct dirty_cmd req={front->fb_id,0,0,(uint32_t)count,(uintptr_t)box};
+            if(ioctl(g_drm.fd,DRM_IOWR(0xB1,struct dirty_cmd),&req)==0) {
+                if(!reported) gui_log("gui: virtio damage requests enabled\n");
+                if(in_place && reported<2) gui_log("gui: mapped drag surface active\n");
+                if(in_place) reported=2;
+                else if(!reported) reported=1;
+                return;
+            }
+            gui_log("gui: partial flush unavailable (%d), using flips\n",errno);
+            if(in_place) {
+                /* Complete the current frame before falling back to flips. */
+                memcpy(g_render,front->map,render_bytes);
+                count=0;
+            }
+            flush_unavailable=1;
+        }
+#endif
         scan_present(&scan_history,dst,g_render,g_lw,g_lh,changes,count);
         /* Only the native single-buffer fbdev path has one coherent,
          * readable front image. Keep animation and scaled/DRM buffers
@@ -1044,7 +1096,7 @@ static void run_selftest(Canvas *cv)
     y += 18;
     textf(cv, 12, y, RGB(120, 220, 140), 1, "video modes in the boot menu, or boot UEFI.");
 
-    fb_present();
+    fb_present(0);
 }
 
 /* Optional memory profile. Prefer the driver's existing fbdev buffer only
@@ -1052,12 +1104,15 @@ static void run_selftest(Canvas *cv)
  * on machines without fbdev emulation. */
 static int boot_options(char wave[256])
 {
+    (void)wave;
     FILE *file=fopen("/proc/cmdline","r");
     if(!file) return 0;
     char word[256];
     int eco=0;
     while(fscanf(file,"%255s",word)==1) {
+        if(!strcmp(word,"hmh.vm=2k")) setenv("HMH_VM_2K","1",1);
         if(!strcmp(word,"hmh.eco=1")) eco=1;
+#ifdef HMH_WAVE
         /* Offline VM preview. Accept only home or a single local /data
          * filename. Do not turn boot arguments into network requests. */
         if(!strcmp(word,"hmh.wave=home")) strcpy(wave,"wave:home");
@@ -1067,6 +1122,7 @@ static int boot_options(char wave[256])
                 "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")])
                 strcpy(wave,word+9);
         }
+#endif
     }
     fclose(file);
     return eco;
@@ -1179,10 +1235,13 @@ int main(int argc, char **argv)
     }
     display_canvas(&screen);
     gui_resize(&screen);
+#ifdef HMH_WAVE
     if(!selftest && wave[0]) {
         wm_open_arg("wave",wave);
         gui_log("gui: Wave preview ready\n");
-    } else gui_intro();
+    } else
+#endif
+        gui_intro();
 
     if (selftest) {
         FILE *d = fopen("/dev/ttyS0", "w");
@@ -1192,6 +1251,7 @@ int main(int argc, char **argv)
         for (;;) sleep(3600);
     }
 
+    const int vm_pointer=getenv("HMH_VM_2K")!=NULL;
     unsigned last_tick=0,last_draw=0,last_scan=now_ms();
     pointer_center(last_scan);
     for (;;) {
@@ -1202,7 +1262,11 @@ int main(int argc, char **argv)
         int input_n=n;
         if(watch>=0) pfd[n++]=(struct pollfd){.fd=watch,.events=POLLIN};
         /* A completed video frame wakes the WM even between timer ticks. */
+#ifdef HMH_WAVE
         int media_fd=wave_notification_fd();
+#else
+        int media_fd=-1;
+#endif
         if(media_fd>=0) {
             pfd[n].fd=media_fd;
             pfd[n++].events=POLLIN;
@@ -1210,14 +1274,16 @@ int main(int argc, char **argv)
 
         /* WebSocket progress must not depend on keyboard/mouse activity.
            Subtract rendering and KMS flip time from the next deadline. */
-        int web = gui_fast_tick();
         unsigned period = 1000u / (disp_hz() > 0 ? disp_hz() : 60);
         unsigned elapsed = now_ms() - last_tick;
-        unsigned tick_period=web?period:250u;
+        unsigned tick_period=gui_tick_period(period);
+        int web=tick_period==period;
         int wait=elapsed>=tick_period?0:(int)(tick_period-elapsed);
         if(gui_animating()) {
             unsigned age=now_ms()-last_draw;
-            int next=age>=period?0:(int)(period-age);
+            /* Keep application timers independent of the VM drag deadline. */
+            unsigned limit=vm_pointer && gui_dragging()?8u:period;
+            int next=age>=limit?0:(int)(limit-age);
             if(next<wait) wait=next;
         }
         int r = poll(pfd, (nfds_t)n, wait);
@@ -1265,8 +1331,12 @@ int main(int argc, char **argv)
 
         /* frame rate cap, so that a high refresh setting actually redraws faster */
         {
-            unsigned interval = (unsigned)(1000 / (disp_hz() > 0 ? disp_hz() : 60));
-            if (frame_ready || (unsigned)(t - last_draw) >= interval || (web && last_tick == t && last_draw != t)) {
+            int fast_drag=vm_pointer && gui_dragging();
+            unsigned interval=fast_drag?8u:period;
+            /* A 120 Hz input stream can straddle a millisecond boundary.
+             * Do not wait a further timer quantum for an early report. */
+            if(fast_drag && r>0 && interval>1) interval--;
+            if ((unsigned)(t-last_draw)>=interval || (!fast_drag && (frame_ready || (web && last_tick==t && last_draw!=t)))) {
                 unsigned *back=NULL;
 #ifndef HMH_HOST
                 if(allow_video_scanout && g_drm_active && !g_drm.flip_broken &&
@@ -1284,9 +1354,16 @@ int main(int argc, char **argv)
                     /* Neither back buffer matches the RAM shadow any more. */
                     scan_history=(ScanHistory){0};
                     drm_flip();
-                } else if(direct<0 && gui_frame(t)) {
-                    last_draw=t;
-                    fb_present();
+                } else if(direct<0) {
+                    unsigned *target=NULL;
+#ifndef HMH_HOST
+                    if(fast_drag) target=vm_drag_target();
+#endif
+                    int drawn=gui_frame_to(t,target);
+                    if(drawn) {
+                        last_draw=t;
+                        fb_present(drawn==2);
+                    }
                 }
             }
         }

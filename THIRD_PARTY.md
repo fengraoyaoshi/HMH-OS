@@ -6,29 +6,19 @@ The [Apache License, Version 2.0](LICENSE) (SPDX identifier `Apache-2.0`) covers
 
 | Component | Material | Source and notices |
 | --- | --- | --- |
-| Noto Sans SC | Desktop masks in `gui/shell_type.inc` and `gui/ui_type.inc`, Wave metrics and coverage in `gui/wave_type.inc` and `assets/fonts/wave-han.bin` | [Google Fonts](https://github.com/google/fonts/tree/main/ofl/notosanssc) · [SIL OFL 1.1](gui/OFL.txt) |
-| Noto Naskh Arabic | Selected glyphs in `gui/wave_type.inc` | [Google Fonts](https://github.com/google/fonts/tree/main/ofl/notonaskharabic) · [SIL OFL 1.1](assets/licenses/noto-naskh/OFL.txt) |
-| Linux 6.12.119 | Reference configuration in `configs/`. Supply a kernel binary for the guest. | [Linux COPYING](https://github.com/torvalds/linux/blob/master/COPYING) |
-| License texts | Copies used by the media packager | [FFmpeg](assets/licenses/ffmpeg/COPYING.LGPLv2.1) · [QuickJS](assets/licenses/quickjs/LICENSE) · [dav1d](assets/licenses/dav1d/COPYING) |
+| Noto Sans SC | Desktop masks in `gui/shell_type.inc` and `gui/ui_type.inc`, shared text masks in `gui/text_masks.inc` and `assets/fonts/han.bin` | [Google Fonts](https://github.com/google/fonts/tree/main/ofl/notosanssc) · [SIL OFL 1.1](gui/OFL.txt) |
+| Noto Naskh Arabic | Selected glyphs in `gui/text_masks.inc` | [Google Fonts](https://github.com/google/fonts/tree/main/ofl/notonaskharabic) · [SIL OFL 1.1](assets/licenses/noto-naskh/OFL.txt) |
+| Linux 6.12.119 | Reference configuration and [optional virtio-gpu fix](configs/virtio-damage-6.12.119.patch). The patch includes the original driver notice. The bootable release includes the patched kernel. | [Linux COPYING](https://github.com/torvalds/linux/blob/master/COPYING) |
+| BusyBox 1.36.1 | Static shell, init and utilities | [GPL-2.0](assets/licenses/busybox/LICENSE) |
+| GRUB 2.12-r7 | BIOS and UEFI bootloader, Alpine package | [GPL-3.0](assets/licenses/grub/COPYING) |
+| musl 1.2.5 | C runtime for the static userspace | [Copyright notices](assets/licenses/musl/COPYRIGHT) |
+| libjpeg-turbo 3.1.0 | JPEG support for the file viewer | [Notices](assets/licenses/libjpeg-turbo/LICENSE.md) · [IJG](assets/licenses/libjpeg-turbo/README.ijg) |
 
-The calibration film, poster, stereo audio test, vector illustration, example pages and subtitles under [assets/wave](assets/wave/) were prepared for this project. The six-second film uses programmatically drawn frames. The nonmusical drop sound was generated with the Sound plugin, timed and panned left, right and center. The Opus file exposes the same test without video. The [desktop tour](docs/tour.mp4) records a QEMU session of this system. Its audio is the corresponding HDA capture aligned to the screen recording with one fixed offset.
+This software is based in part on the work of the Independent JPEG Group.
 
-## External build inputs
+## Live release
 
-The repository provides build recipes. The media packager links libraries or copies runtime files from an Alpine build environment. Review the actual package versions and license texts in that environment when preparing a distribution.
-
-| Component | How it is used | Upstream |
-| --- | --- | --- |
-| FFmpeg 8.1.4 | The [minimal configuration](scripts/ffmpeg-min.sh) builds shared libraries. The worker links libavformat, libavcodec, libavutil, libswscale and libswresample. | [Source archive](https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz) · [LGPL 2.1](assets/licenses/ffmpeg/COPYING.LGPLv2.1) |
-| dav1d | AV1 decoding, installed as a system library. The included notice comes from 1.5.1. | [BSD notice](https://github.com/videolan/dav1d/blob/1.5.1/COPYING) |
-| QuickJS 2026-06-04 | Static interpreter library linked into `hmh-js`. The page API adapter in `js/dom.js` belongs to Wave. | [Source archive](https://bellard.org/quickjs/quickjs-2026-06-04.tar.xz) · [MIT](assets/licenses/quickjs/LICENSE) |
-| curl, TLS libraries and CA bundle | HTTP, certificate verification and trust roots from the build environment | [curl license](https://curl.se/docs/copyright.html) · [Alpine packages](https://pkgs.alpinelinux.org/) |
-| ALSA lib | PCM output, mixer initialization and configuration data | [ALSA project](https://www.alsa-project.org/) · [COPYING](https://github.com/alsa-project/alsa-lib/blob/master/COPYING) |
-| libjpeg-turbo | JPEG support in the desktop | [Licenses](https://github.com/libjpeg-turbo/libjpeg-turbo/blob/main/LICENSE.md) |
-| BusyBox | User-supplied static executable for initramfs | [BusyBox license](https://busybox.net/license.html) |
-| GNU Unifont | Optional desktop font conversion path, upstream archive supplied separately | [GNU Unifont](https://unifoundry.com/unifont/) |
-
-[wave-deps.sh](scripts/wave-deps.sh) and [quickjs-mini.sh](scripts/quickjs-mini.sh) pin the two source archives by SHA-256. [install-wave.sh](scripts/install-wave.sh) stages the worker, its shared dependencies and the included notices. A packaged guest also contains the C runtime, compression libraries and transitive dependencies. The short list above is a development guide. Check license, notice, source and relinking requirements for the actual binaries, fonts and firmware before redistributing an image.
+The [0.3.0 release](https://github.com/fengraoyaoshi/HMH-OS/releases/tag/v0.3.0) includes a separate corresponding source archive with the kernel, BusyBox and GRUB inputs, configurations, Alpine patches and build instructions. The ISO contains the license texts under /licenses, including the [Linux terms](assets/licenses/linux/COPYING). The source checkout also includes the kernel configuration and optional display patch. The regular desktop does not require browser libraries.
 
 ## Rebuilding font data
 
@@ -36,17 +26,17 @@ The default preview generates its small CJK index from the checked-in desktop ma
 
 ```sh
 python3 scripts/make-shell-type.py /path/to/NotoSansSC-VF.ttf
-python3 scripts/wave-type.py /path/to/NotoSansSC-VF.ttf /path/to/NotoNaskhArabic.ttf
-python3 scripts/wave-cjk.py /path/to/NotoSansSC-VF.ttf
+python3 scripts/text-masks.py /path/to/NotoSansSC-VF.ttf /path/to/NotoNaskhArabic.ttf
+python3 scripts/han.py /path/to/NotoSansSC-VF.ttf
 ```
 
-| Font input | SHA-256 used for Wave |
+| Font input | SHA-256 used for the atlas |
 | --- | --- |
 | Noto Sans SC | `a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da` |
 | Noto Naskh Arabic | `67b5a525a661b607971fbd3f96a81b89d3a768e74534fca84f18ac97e6fab72f` |
 
-The Han atlas is a separate 2-bit file. `wave-type.py` also generates the joining table and reads labels from the browser code. Run it after adding a control that needs a new character. The rasterizer version can affect exact masks.
+The desktop maps the separate Han atlas on demand. The rasterizer version can affect exact masks.
 
 ## 中文概要
 
-[Apache-2.0](LICENSE) 适用于 HMH OS 的原创部分。字体、内核、BusyBox、QuickJS、FFmpeg、dav1d 和系统共享库保留各自许可。示例视频使用程序绘制的画面和 Sound 生成的水滴音效，按左、右、中测试声道。构建脚本会校验 FFmpeg 和 QuickJS 源码包。分发镜像前请按实际二进制、字体和固件核对许可、源码与声明要求。
+原创代码使用 Apache-2.0。内核、引导器、BusyBox、字体和运行库保留各自许可。对应源码与配置随正式镜像在同一版本页面提供。

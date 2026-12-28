@@ -12,7 +12,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libjpeg-dev
       - name: Compare the full C and SSE2 desktop traces
         run: |
-          make -j2 check desktop-test
+          make -j2 check desktop-test compose-test
           cp build/replay.txt build/replay-sse2.txt
           make -j2 ASM=0 check desktop-test
           cmp build/replay-sse2.txt build/replay.txt

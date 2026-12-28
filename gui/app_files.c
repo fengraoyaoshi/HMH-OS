@@ -31,7 +31,9 @@
 
 #define _GNU_SOURCE
 #include "gui.h"
+#ifdef HMH_WAVE
 #include "wave_url.h"
+#endif
 
 #include <ctype.h>
 #include <stdlib.h>
@@ -1797,6 +1799,7 @@ static void open_selected(App *a)
         /* markdown goes to the dedicated Reader app */
         path_join(path, sizeof path, s->cwd, s->ent[s->sel].name);
         wm_open_arg("reader", path);
+#ifdef HMH_WAVE
     } else if ((!strncmp(s->cwd,"/data/",6) || !strcmp(s->cwd,"/data")) &&
                (wave_kind(s->ent[s->sel].name)!=W_PAGE ||
                 name_ends_with_ci(s->ent[s->sel].name,".svg") ||
@@ -1804,6 +1807,7 @@ static void open_selected(App *a)
                 name_ends_with_ci(s->ent[s->sel].name,".htm"))) {
         path_join(path, sizeof path, s->cwd, s->ent[s->sel].name);
         wm_open_arg("wave", path);
+#endif
     } else {
         open_viewer(a, s->sel);
     }
@@ -1947,7 +1951,7 @@ static void draw_toolbar(Canvas *c, const Ui *u, Files *s)
     int can_up = strcmp(s->cwd, "/") != 0;
     int count_w, text_max;
 
-    rect(c, 0, 0, u->w, u->tb_h, theme.panel2);
+    wm_glass(c,0,0,u->w,u->tb_h,12,theme.panel,176,GLASS_CARD);
     hline(c, 0, u->tb_h - 1, u->w, theme.border);
 
     nav_button(c, u->back_x, u->nav_y, u->back_w, u->nav_h, NAV_BACK, "Back",
@@ -2003,11 +2007,9 @@ static void draw_tile(Canvas *c, const Files *s, int idx, int tx, int ty)
     char sub[48];
 
     if (selected) {
-        rect_round(c, tx, ty, TILE_W, TILE_H, 8, theme.accent);
-        rect_round(c, tx + 1, ty + 1, TILE_W - 2, TILE_H - 2, 7,
-                   col_mix(theme.accent, theme.panel2, 200));
+        wm_glass(c,tx,ty,TILE_W,TILE_H,15,col_mix(theme.accent,theme.panel2,190),185,GLASS_ACTION);
     } else if (hover) {
-        rect_round(c, tx, ty, TILE_W, TILE_H, 8, theme.panel2);
+        wm_glass(c,tx,ty,TILE_W,TILE_H,14,theme.panel2,168,GLASS_CARD);
     }
 
     if (e->kind == 'd') {
@@ -2386,9 +2388,9 @@ static void draw_viewer(Canvas *c, const Ui *u, Files *s)
     char linebuf[512];
     char buf[96];
 
-    gradient_v(c, 0, 0, u->w, u->h, theme.bg, theme.bg2);
+    wm_glass(c,0,0,u->w,u->h,0,theme.bg,168,GLASS_BASE);
 
-    rect(c, 0, 0, u->w, u->tb_h, theme.panel2);
+    wm_glass(c,0,0,u->w,u->tb_h,12,theme.panel,176,GLASS_CARD);
     hline(c, 0, u->tb_h - 1, u->w, theme.border);
     nav_button(c, u->back_x, u->nav_y, u->back_w, u->nav_h, NAV_BACK, "Back",
                s->hot_nav == HIT_BACK, s->press_nav == HIT_BACK, 1);
@@ -2503,7 +2505,7 @@ static void draw(App *a, Canvas *c)
         return;
     }
 
-    gradient_v(c, 0, 0, u.w, u.h, theme.bg, theme.bg2);
+    wm_glass(c,0,0,u.w,u.h,0,theme.bg,168,GLASS_BASE);
 
     if (s->n > 0 && (s->sel < 0 || s->sel >= s->n)) s->sel = 0;
     if (s->pv_sel != s->sel) refresh_preview(s);

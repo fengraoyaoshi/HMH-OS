@@ -1504,7 +1504,7 @@ static void draw_header(Canvas *c, const View *v)
     int x = MX;
     int kw, maxw;
 
-    rect(c, 0, 0, v->w, v->head_h, theme.panel2);
+    wm_glass(c,0,0,v->w,v->head_h,10,theme.panel,177,GLASS_CARD);
     rect(c, 0, 0, 4, v->head_h, theme.accent);
     hline(c, 0, v->head_h - 1, v->w, theme.border);
 

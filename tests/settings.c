@@ -57,6 +57,31 @@ int main(int argc,char **argv)
     }
     fprintf(stderr,"Settings %dx%d: %d transition frames, %d settled, %d cursor-only\n",w,h,transition_frames,settled,partial);
     assert(transition_frames>=6 && settled==10 && partial>=1);
+    /* A moving Dock crest must follow the pointer, then stop ticking.
+     * Compare its upper contour against the resting desktop. */
+    unsigned *rest=malloc(count*sizeof *rest);
+    assert(rest);
+    memcpy(rest,fb,count*sizeof *rest);
+    int y=h-(h>=640?44:31),top=y-(h>=640?33:25);
+    int x=w/2;
+    emit(EV_MOUSE_MOVE,0,x,y,10000);
+    int travel=0;
+    for(unsigned t=10000;t<10800;t+=16) {
+        int drew=gui_frame(t);
+        if(t<10300 && drew) travel++;
+        if(t>10600) assert(!drew);
+    }
+    assert(travel>=6);
+    int changed=0;
+    for(int j=top-10;j<top-5;j++)
+        for(int i=x-8;i<x+8;i++) changed+=fb[j*w+i]!=rest[j*w+i];
+    assert(changed>30);
+    emit(EV_MOUSE_MOVE,0,w-60,123,10800);
+    for(unsigned t=10800;t<11600;t+=16) gui_frame(t);
+    assert(!gui_animating());
+    for(int j=top-10;j<top-5;j++)
+        for(int i=x-8;i<x+8;i++) assert(fb[j*w+i]==rest[j*w+i]);
+    free(rest);
     /* Glass is allowed to read the desktop, but only write inside the clip.
      * Exercise an odd origin, a partial span and both sides of a corner. */
     canvas_clip(&cv,13,17,93,55);
@@ -68,6 +93,12 @@ int main(int argc,char **argv)
     assert(center!=0xffabcdef && rim!=center && rim!=0xffabcdef);
     wm_glass(&cv,71,32,75,45,22,0x101530,191,GLASS_ACTION);
     wm_glass(&cv,-50,-50,6,7,3,0x000000,144,GLASS_CARD);
+    wm_flow_glass(&cv,-12,-7,104,61,19,0x1d3050,162,GLASS_CARD,
+                  (GlassFlow){54,42,1,15});
+    wm_flow_glass(&cv,71,32,75,45,22,0x101530,191,GLASS_ACTION,
+                  (GlassFlow){30,28,1,-5});
+    wm_flow_glass(&cv,-50,-50,160,150,0,0x090910,155,GLASS_BASE,
+                  (GlassFlow){72,44,1,25});
     for(int y=0;y<h;y++) for(int x=0;x<w;x++)
         if(x<13 || y<17 || x>=106 || y>=72) assert(fb[y*w+x]==0xffabcdef);
     for(int k=0;k<64;k++) assert(!alloc[k] && !alloc[count+64+k]);

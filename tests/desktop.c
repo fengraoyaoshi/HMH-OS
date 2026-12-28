@@ -28,9 +28,9 @@ int main(void)
             x=350+(i-18)*7;
             emit(EV_MOUSE_MOVE,x,596,ms);
         }
-        if(i==46) emit(EV_MOUSE_MOVE,352,596,ms);
-        if(i==50) emit(EV_MOUSE_DOWN,352,596,ms);
-        if(i==52) emit(EV_MOUSE_UP,352,596,ms);
+        if(i==46) emit(EV_MOUSE_MOVE,W/2-32*g_napps+32,596,ms);
+        if(i==50) emit(EV_MOUSE_DOWN,W/2-32*g_napps+32,596,ms);
+        if(i==52) emit(EV_MOUSE_UP,W/2-32*g_napps+32,596,ms);
         if(i==67) emit(EV_MOUSE_MOVE,978,37,ms);
         if(i==75) emit(EV_MOUSE_DOWN,978,37,ms);
         if(i==76) emit(EV_MOUSE_UP,978,37,ms);
@@ -53,11 +53,14 @@ int main(void)
         draw_ns+=(long long)(b.tv_sec-a.tv_sec)*1000000000+(b.tv_nsec-a.tv_nsec);
 #ifndef OLD_RENDERER
         GuiDamage rects[2];
-        if(drew && gui_cursor_damage(rects)) {
-            partial++;
-            for(int k=0;k<2;k++) {
+        int count=drew?gui_damage_rects(rects):0;
+        if(count) {
+            int pointer=gui_cursor_damage(rects);
+            partial+=!!pointer;
+            for(int k=0;k<count;k++) {
                 GuiDamage m=rects[k];
-                assert(m.w<=12 && m.h<=17 && m.w>0 && m.h>0);
+                assert(m.x>=0 && m.y>=0 && m.w>0 && m.h>0 && m.x+m.w<=W && m.y+m.h<=H);
+                if(pointer) assert(m.w<=12 && m.h<=17);
                 for(int y=m.y;y<m.y+m.h;y++)
                     memcpy(previous+y*W+m.x,buf+y*W+m.x,m.w*4);
             }

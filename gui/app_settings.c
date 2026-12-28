@@ -23,7 +23,7 @@
 
 #include "gui.h"
 #include "wifi.h"
-#include "wave_doc.h"
+#include "text_metrics.h"
 #include <math.h>
 
 #include <stdio.h>
@@ -155,10 +155,10 @@ enum { WIFI_LINK_IDLE = 0, WIFI_LINK_CONNECTING, WIFI_LINK_CONNECTED,
 typedef struct Settings {
     int cat;
     unsigned transition;
-    float row_from;
+    float row_from, row_velocity;
     int sliding;
     unsigned picked;
-    int pulsing;
+    int pulsing, pulse_id;
     int light;
     int accent_idx;
     int mx, my;             /* last known mouse position, client coords */
@@ -328,6 +328,22 @@ static int count_processes(void)
 
 static void pick_ifname(char *out, size_t n)
 {
+    /* A disconnected adapter can appear before the one carrying traffic. */
+    FILE *routes=fopen("/proc/net/route","r");
+    if(routes) {
+        char line[512],dev[32];
+        unsigned long best=~0UL;
+        while(fgets(line,sizeof line,routes)) {
+            unsigned long dst,flags,metric;
+            if(sscanf(line,"%31s %lx %*s %lx %*s %*s %lu",dev,&dst,&flags,&metric)==4 &&
+               !dst && (flags&1) && metric<best) {
+                best=metric;
+                snprintf(out,n,"%.31s",dev);
+            }
+        }
+        fclose(routes);
+        if(best!=~0UL) return;
+    }
     DIR *d = opendir("/sys/class/net");
     struct dirent *de;
     int found = 0;
@@ -402,7 +418,7 @@ static int if_is_up(const char *name)
     return up;
 }
 
-static void route_gateway(char *out, size_t n)
+static void route_gateway(const char *name,char *out, size_t n)
 {
     FILE *f = fopen("/proc/net/route", "r");
     char line[256];
@@ -413,7 +429,7 @@ static void route_gateway(char *out, size_t n)
     while (fgets(line, sizeof line, f) != NULL) {
         char iface[32];
         unsigned long dest = 1, gw = 0;
-        if (sscanf(line, "%31s %lx %lx", iface, &dest, &gw) == 3 && dest == 0) {
+        if (sscanf(line, "%31s %lx %lx", iface, &dest, &gw) == 3 && dest == 0 && !strcmp(name,iface)) {
             struct in_addr a;
             a.s_addr = (unsigned int)gw;
             snprintf(out, n, "%.63s", inet_ntoa(a));
@@ -461,7 +477,7 @@ static void collect_network(Info *n)
     if (!if_ipv4(name, SIOCGIFNETMASK, n->mask, sizeof n->mask))
         snprintf(n->mask, sizeof n->mask, "%s", "-");
     if_mac(name, n->mac, sizeof n->mac);
-    route_gateway(n->gw, sizeof n->gw);
+    route_gateway(name,n->gw, sizeof n->gw);
     read_dns(n->dns1, sizeof n->dns1, n->dns2, sizeof n->dns2);
 }
 
@@ -1720,7 +1736,10 @@ static void select_category(App *a, int cat)
     if (cat >= CAT_COUNT) cat = 0;
     if (cat == s->cat) return;
     unsigned now=wm_frame_ms();
-    s->row_from=selection_position(s,now);
+    float velocity;
+    s->row_from=selection_position(s,now,&velocity);
+    s->row_velocity=fmaxf(-8.f,fminf(8.f,velocity));
+    s->pulsing=0;
     s->sliding=1;
     s->transition=now;
     s->cat = cat;
@@ -1769,7 +1788,9 @@ static void do_reboot(Settings *s)
 static void activate(App *a, int id, int arg)
 {
     Settings *s = (Settings *)a->state;
-    if(id==PRESS_SWATCH || id==PRESS_DARK || id==PRESS_LIGHT || id==PRESS_DISP_HZ) {
+    if(id==PRESS_SWATCH || id==PRESS_DARK || id==PRESS_LIGHT || id==PRESS_DISP_HZ ||
+       id==PRESS_DISP_PRESET || id==PRESS_LANG_EN || id==PRESS_LANG_ZH) {
+        s->pulse_id=id;
         s->pulsing=1;
         s->picked=wm_frame_ms();
     }

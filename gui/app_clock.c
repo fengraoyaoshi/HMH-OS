@@ -549,15 +549,14 @@ static void draw(App *a, Canvas *c)
     if (uptime < 0) uptime = 0;
 
     /* soft backdrop */
-    gradient_v(c, 0, 0, W, H, theme.panel, theme.bg);
+    wm_glass(c,0,0,W,H,0,theme.bg,168,GLASS_BASE);
 
     int m = (W < 640 || H < 420) ? 8 : (W < 900 ? 14 : 20);
     int hx = m, hy = m, hw = W - 2 * m, hh = H - 2 * m;
     if (hw < 8 || hh < 8) return;
 
     /* rounded card with a 1px border */
-    rect_round(c, hx, hy, hw, hh, 16, theme.border);
-    rect_round(c, hx + 1, hy + 1, hw - 2, hh - 2, 15, theme.panel2);
+    wm_glass(c,hx,hy,hw,hh,24,theme.panel,164,GLASS_CARD);
 
     int compact = hh < 420;
     int hint_y = hy + hh - 30;

@@ -800,8 +800,7 @@ int ui_button_hit(const Button *b, int x, int y)
 
 void ui_card(Canvas *c, int x, int y, int w, int h)
 {
-    rect_round(c, x, y, w, h, 10, theme.panel);
-    frame(c, x + 1, y + 1, w - 2, h - 2, theme.border);
+    wm_glass(c,x,y,w,h,16,theme.panel,201,GLASS_CARD);
 }
 
 void ui_title(Canvas *c, int x, int y, const char *s)
@@ -967,6 +966,9 @@ static int    g_ntb;
 static unsigned int *g_backbuf;
 
 static int g_power_menu;
+static int background_tick;
+static void layout_taskbar(void);
+static int dock_extra_width(void);
 #include "gui_desktop.inc"
 
 static int client_x(void) { return g_fullscreen ? g_win_x : g_win_x + 1; }
@@ -984,7 +986,7 @@ void wm_invalidate(void) { g_dirty = 1; }
 static char g_launch_arg[2048];
 static void open_requested(const char *app_id);
 
-const char *wm_launch_arg(void) { return g_launch_arg; }
+const char *wm_launch_arg(void) { return background_tick?"":g_launch_arg; }
 
 void wm_open_arg(const char *app_id, const char *arg)
 {
@@ -1005,33 +1007,60 @@ void wm_set_title(const char *t)
     g_dirty = 1;
 }
 
+#ifdef HMH_WAVE
+extern int wave_busy(void);
+#else
+#define wave_busy() 0
+#endif
+#include "windows.inc"
+
 void wm_close_window(void)
 {
-    if (!g_active) return;
-    motion_window(0);
-    if (g_active->close) g_active->close(g_active);
-    g_active = NULL;
-    if(g_fullscreen) wm_set_fullscreen(0);
-    g_dirty = 1;
+    if(!g_active || !nwindows) return;
+    int last=foreground()==0 || (nwindows>1 && windows[nwindows-2].minimized);
+    if(last && !g_fullscreen) motion_window(0);
+    if(g_active->close) g_active->close(g_active);
+    g_active=NULL;
+    nwindows--;
+    if(!last || g_fullscreen) change_front();
+    else {
+        g_fullscreen=dragging=title_press=pending_media=0;
+        dock_rows=0;
+        dock_retract();
+        if(!zoom) layout_window();
+        g_dirty=1;
+    }
 }
-
 void wm_open(const char *app_id)
 {
     g_launch_arg[0]=0;
     open_requested(app_id);
 }
-
 static void open_requested(const char *app_id)
 {
-    App *a = app_find(app_id);
-    if (!a) return;
-    if (g_active == a) return;
-    motion_window(1);
-    if (g_active && g_active->close) g_active->close(g_active);
-    g_active = a;
-    a->dirty = 1;
-    if (a->init) a->init(a);
-    g_dirty = 1;
+    App *a=app_find(app_id);
+    if(!a || a==g_active) return;
+    int i=window_index(a);
+    if(i>=0) {
+        focus_window(i);
+        if(!g_launch_arg[0]) return;
+        if(a->close) a->close(a);
+    } else {
+        if(nwindows>=MAX_APPS) return;
+        Window *p=&windows[nwindows];
+        *p=(Window){.app=a};
+        window_geometry(p,nwindows);
+        nwindows++;
+        {
+            change_front();
+            g_active=NULL;
+            g_desk_hover=-1;
+            motion_window(1);
+            g_active=a;
+        }
+    }
+    a->dirty=g_dirty=1;
+    if(a->init) a->init(a);
 }
 
 static void layout_window(void)
@@ -1053,9 +1082,14 @@ static void layout_window(void)
 
 void wm_set_fullscreen(int on)
 {
+    int i=window_index(g_active);
+    if(i<0 || g_fullscreen==!!on) return;
+    windows[i].fullscreen=!!on;
+    if(background_tick) {bind_window(i);return;}
     motion_reset();
-    g_fullscreen = on ? 1 : 0;
-    layout_window();
+    bind_window(i);
+    layout_taskbar();
+    dragging=title_press=0;
     g_dirty = 1;
 }
 
@@ -1132,7 +1166,7 @@ static void draw_desktop(void)
 {
     wallpaper_build(g_screen.w, g_screen.h);
     if (g_wall) {
-        if ((gui_web_active() || (g_active && !strcmp(g_active->id,"settings"))) && !zoom) {
+        if ((gui_web_active() || (g_active && !strcmp(g_active->id,"settings"))) && !zoom && !dragging) {
             /* Web always repaints its opaque viewport. Only restore the margins. */
             int w=g_screen.w;
             for(int y=0;y<g_screen.h;y++) {
@@ -1149,41 +1183,32 @@ static void draw_desktop(void)
         gradient_v(&g_screen, 0, 0, g_screen.w, g_screen.h, theme.bg, theme.bg2);
     }
 
-    if (!g_active || (zoom && !outgoing)) draw_desktop_icons();
+    draw_desktop_icons();
 }
 
-extern int wave_busy(void);
+#ifdef HMH_WAVE
 extern int wave_hide_pointer(void);
+extern int wave_full_video(void);
+extern int wave_cursor_only(int x,int y);
 extern int wave_paint_damage(Canvas *canvas,GuiDamage *bounds);
+#else
+#define wave_hide_pointer() 0
+#define wave_full_video() 0
+#define wave_cursor_only(x,y) 1
+#define wave_paint_damage(canvas,bounds) 0
+#endif
 int gui_web_active(void)
 {
-    return g_active && (!strcmp(g_active->id,"web") || !strcmp(g_active->id,"wave"));
+    return g_active && (!strcmp(g_active->id,"web") || !strcmp(g_active->id,"chromium") ||
+                        !strcmp(g_active->id,"wave"));
 }
 int gui_fast_tick(void)
 {
-    return g_active && (!strcmp(g_active->id,"web") || wave_busy());
+    return g_active && (!strcmp(g_active->id,"web") || !strcmp(g_active->id,"chromium") ||
+                        (!strcmp(g_active->id,"wave") && wave_busy()));
 }
 
-static int dock_start(void) { return (g_screen.w-g_napps*(TB_APP_W+6)+6)/2; }
-
-static void layout_taskbar(void)
-{
-    g_ntb = 0;
-    int x = dock_start();
-    for (int i = 0; i < g_napps; i++) {
-        Button b;
-        memset(&b, 0, sizeof b);
-        b.w = TB_APP_W;
-        b.h = TB_BTN_H;
-        b.x = x;
-        b.y = g_screen.h - TASKBAR_H + (TASKBAR_H - TB_BTN_H) / 2;
-        b.label = g_apps[i]->title;
-        b.enabled = 1;
-        g_tb[g_ntb++] = b;
-        x += b.w + 6;
-    }
-}
-
+#include "taskbar.inc"
 
 static int  g_power_sel;           /* hovered menu entry           */
 static Button g_pm[3];             /* shutdown / reboot / cancel   */
@@ -1246,15 +1271,33 @@ static void draw_power_menu(void)
 
 static void draw_taskbar(void)
 {
-    if (g_fullscreen) return;
-    int y = g_screen.h - TASKBAR_H;
+    if (!wm_dock_visible()) return;
+    int y = dock_top();
     int dy=y+(TASKBAR_H-TB_BTN_H)/2;
     int left=dock_start()-10;
-    lens(left,dy-5,g_screen.w-left*2,TB_BTN_H+10,TB_BTN_H*.46f,0);
+    float wave=unit(dock_wave.x);
+    GlassFlow crest={dock_x.x*g_screen.w-left,TB_APP_W*1.5f,wave,
+                     wave*(TB_BTN_H*.28f)};
+    lens_flow(left,dy-5,g_screen.w-left*2,TB_BTN_H+10,TB_BTN_H*.46f,0,crest);
     int hot=g_mouse_x>=12 && g_mouse_x<12+TB_POWER_W && g_mouse_y>=dy && g_mouse_y<dy+TB_BTN_H;
     int cy=y+TASKBAR_H/2;
     lens(14,cy-20,40,40,20,hot || g_power_menu);
-    for(int j=-11;j<=11;j++) for(int i=-11;i<=11;i++) {
+    if(g_fullscreen) {
+        if(hot && dock_slide.x>.94f) {
+            const char *label=lang()==LANG_ZH?"退出全屏":"Exit fullscreen";
+            int tw=text_w(label,1)+20;
+            glass_panel(&g_screen,12,dy-38,tw,24,8,164,5);
+            text(&g_screen,22,dy-34,label,C_WHITE,1);
+        }
+        /* Windowed mode is always reachable with the pointer. */
+        for(int j=-1;j<=1;j+=2) for(int i=-1;i<=1;i+=2) {
+            int x=34+i*4,yy=cy+j*4;
+            line(&g_screen,x,yy,x+i*6,yy,C_WHITE);
+            line(&g_screen,x,yy,x,yy+j*6,C_WHITE);
+            line(&g_screen,x,yy,x+i*6,yy+j*6,C_WHITE);
+        }
+    } else for(int j=-11;j<=11;j++) for(int i=-11;i<=11;i++) {
+        if((unsigned)(cy+j)>=(unsigned)g_screen.h) continue;
         float r=sqrtf(i*i+j*j);
         float coverage=(j<0 && abs(i)<5)?0:unit(1.65f-fabsf(r-8.5f));
         if(abs(i)<=1 && j>=-11 && j<=0) coverage=1;
@@ -1274,7 +1317,12 @@ static void draw_taskbar(void)
         float lift=dock_lift[i].x;
         int size=(b.w<b.h?b.w:b.h)-10+roundf(12*lift);
         if(id<N_DESK) tile(id,b.x+(b.w-size)/2,b.y+(b.h-size)/2-roundf(10*lift),size,2);
-        if(active) disc(&g_screen,b.x+b.w/2,b.y+b.h+1,2,C_WHITE);
+        int index=window_index(g_apps[i]);
+        if(index>=0) {
+            int mini=windows[index].minimized;
+            int len=active?14:mini?9:5;
+            rect_round(&g_screen,b.x+(b.w-len)/2,b.y+b.h,len,3,1,active?C_WHITE:mini?0xffcd76:0x94edff);
+        }
         /* tooltip with the window title */
         if (hot && lift>.88f) {
             int tw = text_w(g_apps[i]->title, 1) + 16;
@@ -1286,6 +1334,7 @@ static void draw_taskbar(void)
         }
     }
 
+    draw_tasks();
     if(g_screen.w>=640) {
         char buf[32];
         int hh,mm,ss,yy,mo,dd,wd;
@@ -1293,6 +1342,39 @@ static void draw_taskbar(void)
         if(g_active || g_screen.w<760) snprintf(buf,sizeof buf,"%02d:%02d",hh,mm);
         else snprintf(buf,sizeof buf,"HMH OS");
         shell_text(g_screen.w-66,cy+6,buf,17,0);
+    }
+}
+
+static void draw_client(int web,int prefs)
+{
+    /* Draw directly, tinting the client surface before painting text. */
+    int cx = client_x(), cy = client_y();
+    int cw = wm_client_width(), ch = wm_client_height();
+    if (cw > 0 && ch > 0) {
+        Canvas app_canvas;
+        canvas_init(&app_canvas, g_screen.px, g_screen.w, g_screen.h);
+        app_canvas.ox = cx;
+        app_canvas.oy = cy;
+        canvas_clip(&app_canvas, cx, cy, cw, ch);
+        /* apps expect an opaque surface; paint a slightly translucent one so
+         * the glass below keeps showing through after the blend */
+        if (!web) rect_alpha(&app_canvas, 0, 0, cw, ch, theme.panel,228);
+        if (g_active->draw) g_active->draw(g_active, &app_canvas);
+        if(prefs && g_wall && g_wall_w==g_screen.w && g_wall_h==g_screen.h) {
+            for(int j=0;j<16;j++) for(int i=0;i<16;i++) {
+                int dd=(16-i)*(16-i)+(16-j)*(16-j);
+                if(dd<=225) continue;
+                int sy=cy+ch-1-j;
+                for(int q=0;q<2;q++) {
+                    int sx=q?cx+cw-1-i:cx+i;
+                    if((unsigned)sy>=(unsigned)g_screen.h || (unsigned)sx>=(unsigned)g_screen.w) continue;
+                    unsigned *p=g_screen.px+(size_t)sy*g_screen.w+sx;
+                    *p=blend(*p,wall_color(sx,sy),dd>=256?255:(dd-225)*8);
+                }
+            }
+        }
+        if(web) return;
+        glass_sheen(&g_screen, cx, cy, cw, ch, 20);
     }
 }
 
@@ -1329,42 +1411,19 @@ static void draw_window(void)
 
     text(&g_screen, g_win_x + 30, g_win_y + 7, prefs?"HMH OS":g_active->title, C_WHITE, 1);
 
-    /* close button */
+    /* Minimize, enter fullscreen and close. */
     int bx = g_win_x + g_win_w - 26, by = g_win_y + 8;
     int hot = g_mouse_x >= bx - 4 && g_mouse_x < bx + 16 && g_mouse_y >= by - 4 && g_mouse_y < by + 18;
+    disc(&g_screen,bx-45,by+7,9,0xe09926);
+    rect_round(&g_screen,bx-50,by+6,11,2,1,C_WHITE);
+    disc(&g_screen,bx-19,by+7,9,0x219e88);
+    frame(&g_screen,bx-23,by+3,9,9,C_WHITE);
     disc(&g_screen,bx+7,by+7,9,hot?theme.danger:0xd55168);
     line(&g_screen,bx+4,by+4,bx+10,by+10,C_WHITE);
     line(&g_screen,bx+10,by+4,bx+4,by+10,C_WHITE);
 
-    /* Draw directly, tinting the client surface before painting text. */
-    int cx = client_x(), cy = client_y();
-    int cw = wm_client_width(), ch = wm_client_height();
-    if (cw > 0 && ch > 0) {
-        Canvas app_canvas;
-        canvas_init(&app_canvas, g_screen.px, g_screen.w, g_screen.h);
-        app_canvas.ox = cx;
-        app_canvas.oy = cy;
-        canvas_clip(&app_canvas, cx, cy, cw, ch);
-        /* apps expect an opaque surface; paint a slightly translucent one so
-         * the glass below keeps showing through after the blend */
-        if (!web) rect_alpha(&app_canvas, 0, 0, cw, ch, theme.panel,228);
-        if (g_active->draw) g_active->draw(g_active, &app_canvas);
-        if(prefs && g_wall && g_wall_w==g_screen.w && g_wall_h==g_screen.h) {
-            for(int j=0;j<16;j++) for(int i=0;i<16;i++) {
-                int dd=(16-i)*(16-i)+(16-j)*(16-j);
-                if(dd<=225) continue;
-                int sy=cy+ch-1-j;
-                for(int q=0;q<2;q++) {
-                    int sx=q?cx+cw-1-i:cx+i;
-                    if((unsigned)sy>=(unsigned)g_screen.h || (unsigned)sx>=(unsigned)g_screen.w) continue;
-                    unsigned *p=g_screen.px+(size_t)sy*g_screen.w+sx;
-                    *p=blend(*p,wall_color(sx,sy),dd>=256?255:(dd-225)*8);
-                }
-            }
-        }
-        if(web) return;
-        glass_sheen(&g_screen, cx, cy, cw, ch, 20);
-    }
+    draw_client(web,prefs);
+    if(web) return;
     window_corners(&g_screen,g_win_x,g_win_y,g_win_w,g_win_h,1);
 }
 
@@ -1373,11 +1432,10 @@ void gui_resize(Canvas *screen)
     motion_reset();
     g_screen = *screen;
     canvas_clip_reset(&g_screen);
-    layout_window();
-
+    for(int i=0;i<nwindows;i++) window_geometry(&windows[i],i);
+    bind_front();
+    dragging=title_press=0;
     layout_taskbar();
-    free(g_backbuf);
-    g_backbuf=NULL;
     g_dirty = 1;
 }
 
@@ -1390,7 +1448,7 @@ void gui_init(Canvas *screen)
     panel_h=screen->h;
     disp_load();
     g_active = NULL;
-    g_quit = 0;
+    g_quit = nwindows = g_fullscreen = g_mouse_down = g_power_menu = 0;
     apps_register_all();
     gui_resize(screen);
     g_active = NULL;          /* boot into the desktop, icons visible */
@@ -1400,6 +1458,17 @@ void gui_intro(void) { intro_pending=g_dirty=1; }
 
 int gui_should_quit(void) { return g_quit; }
 
+/* A direct video frame belongs to the display back buffer. The cursor
+ * patch is reusable only when the compositor owns the underlying pixels. */
+static int cursor_patch_ok(void)
+{
+    return !g_fullscreen || !g_active || strcmp(g_active->id,"wave") ||
+           !wave_full_video() || dock_open || wm_dock_visible();
+}
+static unsigned drag_serial, title_mark;
+static int lift_clean,lift_x,lift_y;
+static int title_x,title_y;
+static App *title_owner;
 void gui_event(const Event *e)
 {
     g_now = e->now_ms;
@@ -1409,18 +1478,38 @@ void gui_event(const Event *e)
         /* Finish before dispatching a click to native window coordinates. */
         zoom=capture_window=0;
         g_dirty=1;
+    }
+    if(e->type==EV_MOUSE_UP && dock_press) {
+        dock_press=g_mouse_down=0;
+        edge_motion(e->y);
+        g_dirty=1;return;
+    }
+    if(e->type==EV_MOUSE_UP && title_press) {
+        place_drag(e->x,e->y);
+        dragging=title_press=g_mouse_down=0;
+        g_dirty=1;
         return;
     }
-
     switch (e->type) {
     case EV_MOUSE_MOVE: {
         int last_hover=g_desk_hover;
+        int ox=g_mouse_x,oy=g_mouse_y;
+        int bx=g_win_x+g_win_w-26,by=g_win_y+8;
+        int old_close=ox>=bx-4 && ox<bx+16 && oy>=by-4 && oy<by+18;
+        int new_close=e->x>=bx-4 && e->x<bx+16 && e->y>=by-4 && e->y<by+18;
         int from_client=g_mouse_y>=client_y() && g_mouse_y<client_y()+wm_client_height();
         int above_dock=g_mouse_y<g_screen.h-TASKBAR_H-8 &&
                        e->y<g_screen.h-TASKBAR_H-8;
         g_mouse_x = e->x;
         g_mouse_y = e->y;
         g_cursor_seen = 1;
+        if(dragging) {place_drag(e->x,e->y);return;}
+        edge_motion(e->y);
+        if(g_fullscreen && dock_target(e->y) && !g_mouse_down) {
+            pending_pointer=dock_pending=1;
+            if(!dock_rows || !saved_h) g_dirty=1;
+            return;
+        }
         if (g_power_menu) {
             g_power_sel = -1;
             for (int i = 0; i < 3; i++)
@@ -1428,40 +1517,52 @@ void gui_event(const Event *e)
             g_dirty = 1;
             return;
         }
-        if (!g_active) {
-            int idx = -1;
-            g_desk_hover = desk_hit(e->x, e->y, &idx) ? idx : -1;
-            /* No control has changed appearance. A pending tick, resize or
-             * transition always takes precedence over cursor-only damage. */
-            if (last_hover==g_desk_hover && above_dock && saved_h &&
-                !g_dirty && !animating && !zoom && !intro_running && !intro_pending &&
-                (unsigned)e->x<(unsigned)g_screen.w && (unsigned)e->y<(unsigned)g_screen.h) {
-                pending_pointer=1;
-                return;
-            }
-        } else {
-            g_desk_hover = -1;
+        int idx=-1;
+        g_desk_hover=(!g_fullscreen && window_at(e->x,e->y)<0 &&
+                      desk_hit(e->x,e->y,&idx))?idx:-1;
+        if(last_hover!=g_desk_hover) {
+            if(last_hover>=0) desk_pending|=1u<<last_hover;
+            if(g_desk_hover>=0) desk_pending|=1u<<g_desk_hover;
         }
-        if (g_active && g_active->event) {
-            Event ce = *e;
-            ce.x = e->x - client_x();
-            ce.y = e->y - client_y();
-            int simple=above_dock && saved_h && !g_dirty && !pending_media && !g_fullscreen &&
-                       !animating && !zoom && !capture_window && !intro_running && !intro_pending &&
-                       !strcmp(g_active->id,"settings") && ce.y>=0 && ce.y<wm_client_height()
-                          && ce.x>=0 && ce.x<wm_client_width() && from_client;
-            g_active->event(g_active, &ce);
-            if(simple && !g_dirty && !pending_media) {
-                pending_pointer=1;
-                return;
+        int simple=cursor_patch_ok() && saved_h &&
+                   !g_mouse_down && !zoom && !capture_window && !intro_running &&
+                   !intro_pending && (g_fullscreen || !g_active || old_close==new_close);
+        if(g_active && g_active->event) {
+            Event ce=*e;
+            ce.x-=client_x(); ce.y-=client_y();
+            if(!strcmp(g_active->id,"wave")) {
+                if(!wave_cursor_only(ce.x,ce.y) && (g_fullscreen || above_dock) && from_client) simple=0;
+            } else if(!strcmp(g_active->id,"reader")) {
+                if(ce.y<90 || oy<client_y()+90 || ce.x>wm_client_width()-32 ||
+                   ox>client_x()+wm_client_width()-32) simple=0;
             }
+            g_active->event(g_active,&ce);
+            if(g_active->dirty) simple=0;
+        }
+        if(simple && !g_dirty && !pending_media) {
+            pending_pointer=1;
+            if(!above_dock && wm_dock_visible()) dock_pending=1;
+            return;
         }
         g_dirty = 1;
         break;
 
     }
     case EV_MOUSE_DOWN:
-        if(e->button==2) return;
+        /* Middle clicks only belong to Wave links. Keep desktop controls,
+         * the dock and other apps on their original left-button path. */
+        if(e->button==2) {
+            if(g_fullscreen && dock_target(e->y)) return;
+            if(!g_power_menu && g_active && !strcmp(g_active->id,"wave") &&
+               g_active->event && e->x>=client_x() && e->x<client_x()+wm_client_width() &&
+               e->y>=client_y() && e->y<client_y()+wm_client_height()) {
+                Event ce=*e;
+                ce.x-=client_x();ce.y-=client_y();
+                g_active->event(g_active,&ce);
+                g_dirty=1;
+            }
+            return;
+        }
         g_mouse_x = e->x;
         g_mouse_y = e->y;
         g_mouse_down = 1;
@@ -1516,21 +1617,65 @@ void gui_event(const Event *e)
             g_desk_sel = -1;
             g_dirty = 1;
         }
-        /* taskbar hit? */
-        layout_taskbar();
-        for (int i = 0; i < g_ntb; i++) {
-            if (!g_fullscreen && ui_button_hit(&g_tb[i], e->x, e->y)) {
-                wm_open(g_apps[i]->id);
+        if(taskbar_click(e->x,e->y)) {
+            dock_press=1;g_dirty=1;
+            return;
+        }
+        if(!g_fullscreen && g_active && e->y<g_screen.h-TASKBAR_H) {
+            int i=window_at(e->x,e->y);
+            if(i<0) {
+                int icon;
+                if(desk_hit(e->x,e->y,&icon)) {
+                    if(g_desk_last_idx==icon && e->now_ms-g_desk_last_click<600) {
+                        g_desk_last_idx=-1;
+                        desk_open(icon);
+                    } else {g_desk_last_idx=icon;g_desk_last_click=e->now_ms;}
+                }
+                title_press=1;
+                return;
+            }
+            if(i<nwindows-1) focus_window(i);
+            if(e->y<client_y()) {
+                title_press=1;
+                int right=g_win_x+g_win_w-e->x;
+                if(right>=8 && right<=30) wm_close_window();
+                else if(right>=34 && right<=56) wm_set_fullscreen(1);
+                else if(right>=60 && right<=82) wm_minimize();
+                else {
+                    Window *p=&windows[nwindows-1];
+                    if(title_owner==g_active && e->now_ms-title_mark<=380 &&
+                       abs(e->x-title_x)<=5 && abs(e->y-title_y)<=5) {
+                        p->large^=1;
+                        title_owner=NULL;
+                        bind_window(nwindows-1);
+                        g_dirty=1;
+                        return;
+                    }
+                    title_owner=g_active;title_mark=e->now_ms;title_x=e->x;title_y=e->y;
+                    /* A settled foreground window already contains its finished
+                     * glass and client. Keep the position at press time because
+                     * the first motion event may be coalesced with this click. */
+                    lift_clean=!p->large && !client_pending && !g_dirty && !g_active->dirty && !animating &&
+                               !pending_media && !capture_window && !desk_pending &&
+                               !dock_pending && saved_h && !g_mouse_keys &&
+                               !(saved_x>=g_win_x+g_win_w-34 && saved_y<g_win_y+28);
+                    lift_x=g_win_x;lift_y=g_win_y;
+                    if(p->large) {
+                        p->large=0;
+                        p->x=bound_pos(e->x-(e->x-g_win_x)*p->w/g_win_w,g_screen.w-p->w-4);
+                        p->y=bound_pos(e->y-15,g_screen.h-TASKBAR_H-p->h-4);
+                        bind_window(nwindows-1);
+                    }
+                    grab_x=e->x-g_win_x; grab_y=e->y-g_win_y; dragging=1; drag_serial++;
+                }
+                /* The release still belongs to the title bar after a
+                 * minimize/close changes the foreground client. */
+                title_press=1;
+                g_dirty=1;
                 return;
             }
         }
-        /* close button? */
         if (g_active) {
-            int bx = g_win_x + g_win_w - 26, by = g_win_y + 8;
-            if (!g_fullscreen && e->x >= bx - 4 && e->x < bx + 16 && e->y >= by - 4 && e->y < by + 18) {
-                wm_close_window();
-                return;
-            }
             /* inside client area? */
             if (e->x >= client_x() && e->x < client_x() + wm_client_width() &&
                 e->y >= client_y() && e->y < client_y() + wm_client_height()) {
@@ -1556,6 +1701,7 @@ void gui_event(const Event *e)
         break;
 
     case EV_WHEEL:
+        if(g_fullscreen && dock_target(e->y)) return;
         if (g_active) {
             Event ce = *e;
             ce.x = e->x - client_x();
@@ -1573,12 +1719,22 @@ void gui_event(const Event *e)
             break;
         }
         if (e->key == K_F1 && (e->mods & MOD_ALT)) { g_quit = 1; break; }
+        if(e->key==K_TAB && (e->mods&MOD_ALT) && nwindows && (!g_active || nwindows>1)) {
+            focus_window(0);break;
+        }
+        if(g_active && (e->mods&MOD_ALT) && (e->key=='m' || e->key=='M' || e->key==K_F9)) {
+            wm_minimize();break;
+        }
+        if(g_active && (e->mods&MOD_ALT) && e->key==K_F4) {wm_close_window();break;}
+        if(e->key==K_ESC && g_fullscreen &&
+           (strcmp(g_active->id,"wave") || !wave_full_video())) {wm_set_fullscreen(0);break;}
         if (e->key == K_F11 && g_active) { wm_set_fullscreen(!g_fullscreen); break; }
         if (g_active && g_active->event) g_active->event(g_active, e);
         g_dirty = 1;
         break;
 
     case EV_TICK:
+        tick_background(e->now_ms);
         if (g_active && g_active->tick) g_active->tick(g_active, e->now_ms);
         /* Ticks advance app state. Redraw only when a visible value
          * changes, even during a continuous stream of pointer events. */
@@ -1651,10 +1807,10 @@ static const char *g_cursor_shape[] = {
 
 static void draw_cursor(void)
 {
-    if (!g_cursor_seen || (g_fullscreen && wave_hide_pointer())) return;
-    int cx = g_mouse_x, cy = g_mouse_y;
     saved_h=0;
-    if(!g_fullscreen && !zoom && (unsigned)cx<(unsigned)g_screen.w && (unsigned)cy<(unsigned)g_screen.h){
+    if (!g_cursor_seen || (g_fullscreen && !wm_dock_visible() && g_active && !strcmp(g_active->id,"wave") && wave_hide_pointer())) return;
+    int cx = g_mouse_x, cy = g_mouse_y;
+    if(cursor_patch_ok() && (!zoom || transition_ready) && (unsigned)cx<(unsigned)g_screen.w && (unsigned)cy<(unsigned)g_screen.h){
         saved_x=cx; saved_y=cy;
         saved_w=g_screen.w-cx<12?g_screen.w-cx:12;
         saved_h=g_screen.h-cy<17?g_screen.h-cy:17;
@@ -1760,6 +1916,7 @@ void disp_save(void)
 
 static void disp_load(void)
 {
+    if(getenv("HMH_VM_2K")) { g_disp_mode=DISP_NATIVE; g_disp_hz=120; return; }
 #ifndef HMH_HOST
     const char *path = "/data/hmh/display";
 #else
@@ -1795,14 +1952,15 @@ void disp_set_hz(int hz)
     g_dirty = 1;
 }
 
-extern int wave_full_video(void);
+#include "compose.inc"
+
 int gui_video_scanout(unsigned now_ms,unsigned *target)
 {
     /* The display owns both scanout buffers. Borrow only the back buffer
      * for a complete opaque frame, and restore the WM canvas immediately.
      * The first normal frame must rebuild any stale shadow pixels. */
     static int stale;
-    if(!target || !g_fullscreen || !g_active || strcmp(g_active->id,"wave") ||
+    if(!target || !g_fullscreen || dock_open || wm_dock_visible() || !g_active || strcmp(g_active->id,"wave") ||
        !wave_full_video() || g_power_menu || zoom || intro_pending ||
        intro_running || capture_window) {
         if(stale) {wm_invalidate();stale=0;}
@@ -1818,6 +1976,11 @@ int gui_video_scanout(unsigned now_ms,unsigned *target)
 
 int gui_frame(unsigned now_ms)
 {
+    return gui_frame_to(now_ms,NULL);
+}
+
+int gui_frame_to(unsigned now_ms,unsigned *drag_target)
+{
     g_now = now_ms;
     damaged=0;
     if(!gui_animating() && !intro_pending) return 0;
@@ -1825,7 +1988,7 @@ int gui_frame(unsigned now_ms)
      * scene transitions, input and geometry changes require a full render. */
     int media=pending_media;
     pending_media=0;
-    if(media && !g_mouse_keys && !pending_pointer && !g_dirty && !animating && !zoom && !intro_running &&
+    if(media && !dragging && !g_mouse_keys && !pending_pointer && !g_dirty && !animating && !zoom && !intro_running &&
        !intro_pending && !g_power_menu && !g_fullscreen && !capture_window &&
        g_active && !strcmp(g_active->id,"wave")) {
         Canvas app=g_screen;
@@ -1836,6 +1999,7 @@ int gui_frame(unsigned now_ms)
         for(int i=0;i<saved_h;i++)
             memcpy(g_screen.px+(size_t)(saved_y+i)*g_screen.w+saved_x,under_cursor[i],saved_w*4);
         if(wave_paint_damage(&app,damage)) {
+            dock_rows=0;
             damage[1]=(GuiDamage){0};
             damaged=1;
             draw_cursor();
@@ -1843,9 +2007,54 @@ int gui_frame(unsigned now_ms)
         }
     }
     gui_shadow_restore();
-    if(pending_pointer && !g_mouse_keys && !g_dirty && !animating && !zoom && !intro_running &&
-       !intro_pending && !media && !g_power_menu && saved_h &&
-       (!g_active || (!g_fullscreen && !strcmp(g_active->id,"settings")))) {
+    /* Settings draws its opaque base from the cached wallpaper. While a
+     * page is sliding, the title bar and every lower window remain static. */
+    if(client_pending) {
+        client_pending=0;
+        if(g_active && !strcmp(g_active->id,"settings") && !g_active->dirty &&
+           !g_dirty && !dragging && !g_mouse_keys && !pending_pointer && !media &&
+           !zoom && !animating && !g_fullscreen && !g_power_menu && !intro_running &&
+           !intro_pending && !capture_window && !dock_pending && !desk_pending &&
+           g_wall_blur && g_wall_w==g_screen.w && g_wall_h==g_screen.h) {
+            erase_cursor();
+            last_motion=now_ms;
+            next_frame=0;
+            draw_client(1,1);
+            GuiDamage b={client_x(),client_y(),wm_client_width(),wm_client_height()};
+            if(b.y+b.h>g_screen.h-dock_rows) dock_rows=0;
+            draw_cursor();
+            damage[0]=b;
+            damaged=1;
+            client_pending=next_frame;
+            return 1;
+        }
+        g_dirty=1;
+    }
+    if((desk_pending || scene_spring) && !dragging && !g_mouse_keys && !g_dirty && !media &&
+       !g_fullscreen && !g_power_menu && !zoom && !capture_window && !intro_running &&
+       !intro_pending && !dock_pending && saved_h && composite_icons(now_ms)) return 1;
+    if(desk_pending) {desk_pending=0;g_dirty=1;}
+    /* Only Dock springs changed. The saved strip excludes the pointer. */
+    if(!dragging && dock_base && dock_rows && (dock_pending || animating) && !scene_spring &&
+       !g_dirty && !media && !g_mouse_keys && !g_power_menu &&
+       !zoom && !capture_window && !intro_running && !intro_pending && saved_h) {
+        GuiDamage before=cursor_bounds(),band=old_dock;
+        erase_cursor();
+        restore_dock();
+        motion_step(now_ms);
+        paint_dock();
+        draw_cursor();
+        if(g_fullscreen || before.x<160 || g_mouse_x<160)
+            band=(GuiDamage){0,g_screen.h-dock_rows,g_screen.w,dock_rows};
+        damage[0]=combine_damage(band,old_dock);
+        damage[1]=combine_damage(before,cursor_bounds());
+        damaged=3;
+        pending_pointer=dock_pending=0;
+        return 1;
+    }
+    dock_pending=0;
+    if(!dragging && pending_pointer && !g_mouse_keys && !g_dirty && !animating && !zoom && !intro_running &&
+       !intro_pending && !media && !g_power_menu && saved_h && cursor_patch_ok()) {
         damage[0]=(GuiDamage){saved_x,saved_y,saved_w,saved_h};
         for(int i=0;i<saved_h;i++)
             memcpy(g_screen.px+(size_t)(saved_y+i)*g_screen.w+saved_x,under_cursor[i],saved_w*4);
@@ -1857,24 +2066,140 @@ int gui_frame(unsigned now_ms)
     }
     pending_pointer=0;
     next_frame=0;
+    int was_scene=scene_spring;
     motion_step(now_ms);
+    if(zoom && transition_ready && !capture_window && !scene_spring && !was_scene &&
+       !dragging && !g_mouse_keys && !g_power_menu && !intro_running && !g_fullscreen)
+        return composite_transition();
     if(capture_window) {
-        for(int y=0;y<g_screen.h;y++) wall_row(g_screen.px+(size_t)y*g_screen.w,y,0,g_screen.w);
+        GuiDamage b=transition_source;
+        for(int y=b.y;y<b.y+b.h;y++)
+            wall_row(g_screen.px+(size_t)y*g_screen.w,y,b.x,b.x+b.w);
         draw_window();
-        memcpy(g_backbuf,g_screen.px,(size_t)g_screen.w*g_screen.h*4);
+        grab_source(0);
         capture_window=0;
     }
-    if(!g_fullscreen) draw_desktop();
-    if(zoom) motion_blit();
-    else draw_window();
-    if(!zoom && g_backbuf){ free(g_backbuf); g_backbuf=NULL; }
+    /* During a title drag reuse the composited scene and lifted window.
+     * Release both snapshots on mouse-up or any geometry/focus change. */
+    static unsigned *behind,*lifted;
+    static int dw,dh,sw,sh,old_x,old_y;
+    static App *owner;
+    static unsigned cached_serial;
+    int moving=dragging && !g_mouse_keys && !zoom && !g_fullscreen && !g_power_menu && g_active;
+    if(!moving || cached_serial!=drag_serial || owner!=g_active || dw!=g_win_w || dh!=g_win_h ||
+       sw!=g_screen.w || sh!=g_screen.h) {
+        free(behind); free(lifted);
+        behind=lifted=NULL;
+    }
+    if(moving && behind && lifted && saved_h) {
+        /* After the initial composite the displayed image is coherent.
+         * Translate directly into virtio's mapped surface until release.
+         * Exiting this branch always rebuilds the ordinary RAM frame. */
+        unsigned *shadow=g_screen.px;
+        if(drag_target) g_screen.px=drag_target;
+        /* Undo the last cursor, including when the pointer has moved beyond
+         * a clamped title bar. The Dock stays still until button release. */
+        int x=g_win_x,y=g_win_y;
+        for(int i=0;i<saved_h;i++)
+            memcpy(g_screen.px+(size_t)(saved_y+i)*sw+saved_x,under_cursor[i],saved_w*4);
+        damage[1]=(GuiDamage){saved_x,saved_y,saved_w,saved_h};
+        if(x==old_x && y==old_y) {
+            draw_cursor();
+            damage[0]=(GuiDamage){saved_x,saved_y,saved_w,saved_h};
+            damaged=2;
+        } else {
+            /* Restore only old minus new. A horizontal move typically
+             * uncovers a strip a few pixels wide, not an entire screen. */
+            int delta=x-old_x;
+            int span=abs(delta)<dw?abs(delta):dw;
+            for(int j=old_y;j<old_y+dh;j++) {
+                int overlap=j>=y && j<y+dh;
+                int len=overlap?span:dw;
+                if(!len) continue;
+                size_t off=(size_t)j*sw+old_x+(overlap && delta<0?dw-len:0);
+                memcpy(g_screen.px+off,behind+off,(size_t)len*4);
+            }
+            for(int j=0;j<dh;j++)
+                memcpy(g_screen.px+(size_t)(y+j)*sw+x,lifted+(size_t)j*dw,(size_t)dw*4);
+            int l=x<old_x?x:old_x,t=y<old_y?y:old_y;
+            int r=x+old_x-l+dw,b=y+old_y-t+dh;
+            draw_cursor();
+            if(saved_x<l) l=saved_x;
+            if(saved_y<t) t=saved_y;
+            if(saved_x+saved_w>r) r=saved_x+saved_w;
+            if(saved_y+saved_h>b) b=saved_y+saved_h;
+            damage[0]=(GuiDamage){l,t,r-l,b-t};
+            damaged=3;
+            old_x=x;old_y=y;
+        }
+        g_screen.px=shadow;
+        animating=g_dirty=0;
+        return drag_target?2:1;
+    }
+    int reuse=0;
+    if(moving && !behind) {
+        cached_serial=drag_serial; old_x=g_win_x; old_y=g_win_y;
+        sw=g_screen.w; sh=g_screen.h; dw=g_win_w; dh=g_win_h; owner=g_active;
+        behind=malloc((size_t)sw*sh*4);
+        lifted=malloc((size_t)dw*dh*4);
+        if(!behind || !lifted) {free(behind);free(lifted);behind=lifted=NULL;}
+        else if(lift_clean && !media && !g_active->dirty && saved_h &&
+                lift_x>=0 && lift_y>=0 && lift_x+dw<=sw && lift_y+dh<=sh-TASKBAR_H) {
+            erase_cursor();
+            for(int j=0;j<dh;j++)
+                memcpy(lifted+(size_t)j*dw,g_screen.px+(size_t)(lift_y+j)*sw+lift_x,(size_t)dw*4);
+            reuse=1;
+        }
+    }
+    lift_clean=0;
+    if(!g_fullscreen) {
+        draw_desktop();
+        if(g_active && nwindows>1) {
+            for(int i=0;i<nwindows-1;i++) {
+                if(!visible_window(i)) continue;
+                bind_window(i);
+                draw_window();
+                rect_alpha(&g_screen,g_win_x,g_win_y,g_win_w,g_win_h,0x06132d,46);
+            }
+            bind_window(nwindows-1);
+        }
+    }
+    if(moving && behind) memcpy(behind,g_screen.px,(size_t)sw*sh*4);
+    if(reuse) {
+        for(int j=0;j<dh;j++)
+            memcpy(g_screen.px+(size_t)(old_y+j)*sw+old_x,lifted+(size_t)j*dw,(size_t)dw*4);
+    } else if(!zoom || minimizing) {
+        /* Clip the whole outer shadow at pickup. The glass falloff extends
+         * beyond the frame border and would stay behind on the desktop. */
+        if(moving && lifted) canvas_clip(&g_screen,old_x,old_y,dw,dh);
+        draw_window();
+        if(moving && lifted) canvas_clip_reset(&g_screen);
+    }
+    if(zoom) {
+        if(transition_under) capture_dock();
+        transition_ready=transition_under && dock_rows && !g_power_menu && !g_mouse_keys;
+        transition_prev=motion_blit();
+    }
+    if(moving && lifted && !reuse) {
+        for(int y=0;y<dh;y++)
+            memcpy(lifted+(size_t)y*dw,g_screen.px+(size_t)(g_win_y+y)*sw+g_win_x,dw*4);
+    }
     if(!g_fullscreen) shown_minute=time(NULL)/60;
-    draw_taskbar();
+    if(!zoom) {
+        dock_rows=0;
+        if(!dragging && (!g_fullscreen || dock_open || wm_dock_visible()) &&
+           !g_power_menu && !intro_running) capture_dock();
+    }
+    paint_dock();
     draw_power_menu();
     draw_mouse_keys();
     draw_cursor();
-    g_dirty = next_frame;
+    client_pending=next_frame && g_active && !strcmp(g_active->id,"settings") &&
+                   !dragging && !zoom && !g_fullscreen && !g_power_menu;
+    g_dirty=next_frame && !client_pending;
 
     if (g_active) g_active->dirty = 0;
     return 1;
 }
+
+int gui_dragging(void) { return dragging; }

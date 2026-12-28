@@ -4,7 +4,7 @@
  *  Everything is drawn into a Canvas (32-bit 0x00RRGGBB pixels).
  *  Apps implement the App interface and are registered in apps.c.
  *  The window manager (gui.c) owns the desktop, the task bar and
- *  the single visible window; it forwards events to the active app.
+ *  the stack of visible windows; it forwards events to the active app.
  * ============================================================ */
 #ifndef HMH_GUI_H
 #define HMH_GUI_H
@@ -153,6 +153,10 @@ int  wm_screen_width(void);        /* physical panel size (for info) */
 int  wm_screen_height(void);
 int  wm_client_height(void);
 void wm_set_title(const char *title);
+void wm_minimize(void);
+int  wm_minimized(const char *app_id);
+const char *wm_active_id(void);
+int  wm_dock_visible(void);
 void wm_close_window(void);        /* ask the WM to close this app  */
 void wm_open_arg(const char *app_id, const char *arg); /* open with a hint (e.g. a path) */
 void wm_set_fullscreen(int on);    /* borderless, taskbar hidden */
@@ -160,6 +164,9 @@ int  wm_fullscreen(void);
 const char *wm_launch_arg(void);   /* the hint passed to wm_open_arg, or "" */
 enum { GLASS_BASE, GLASS_SHELL, GLASS_CARD, GLASS_ACTION };
 void wm_glass(Canvas *c,int x,int y,int w,int h,int radius,unsigned tone,int opacity,int style);
+typedef struct {float center,width,power,lift;} GlassFlow;
+void wm_flow_glass(Canvas *c,int x,int y,int w,int h,int radius,unsigned tone,
+                   int opacity,int style,GlassFlow flow);
 unsigned wm_wall_sample(int u,int v,int soft);
 unsigned wm_frame_ms(void);
 void wm_next_frame(void);
@@ -272,10 +279,14 @@ void gui_resize(Canvas *screen);
 void gui_event(const Event *e);        /* keyboard / mouse / tick   */
 int  gui_web_active(void);
 int  gui_fast_tick(void);
+unsigned gui_tick_period(unsigned frame_ms);
+int  gui_dragging(void);
+#ifdef HMH_WAVE
 int  wave_notification_fd(void);
+#endif
 int gui_animating(void);
 typedef struct { int x,y,w,h; } GuiDamage;
-/* One media region or two cursor regions. Zero requests a full present. */
+/* One media region, two cursor regions, or a Dock/window region and cursor. Zero requests a full present. */
 void wm_media_changed(void);
 int gui_damage_rects(GuiDamage out[2]);
 /* Native fbdev can keep the immutable rows outside an active media strip.
@@ -287,6 +298,9 @@ void gui_intro(void);
 /* Return -1 to request normal compositing, 0 for idle, 1 for a complete
  * opaque render in a packed XRGB back buffer of the current logical size. */
 int gui_video_scanout(unsigned now_ms,unsigned *target);
+/* A packed, coherent visible surface can receive a cached drag directly.
+ * Keep using that surface until release. 2 means only that surface changed. */
+int  gui_frame_to(unsigned now_ms,unsigned *drag_target);
 int  gui_frame(unsigned now_ms);   /* returns 1 when it redrew */
 int  gui_should_quit(void);
 

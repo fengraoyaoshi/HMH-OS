@@ -21,14 +21,20 @@ static void ring(Canvas *c, int cx, int cy, int r, int thick, unsigned int col)
 }
 
 enum DesktopIcon {
-    TILE_CLOCK, TILE_CALENDAR, TILE_WEB, TILE_FILES,
+    TILE_CLOCK, TILE_CALENDAR,
+#ifdef HMH_WAVE
+    TILE_WEB,
+#endif
+    TILE_FILES,
     TILE_READER, TILE_MANUAL, TILE_SETTINGS, TILE_DATA, TILE_COUNT
 };
 
 static const DesktopItem g_desk_items[TILE_COUNT] = {
     [TILE_CLOCK] = { "Clock",    "clock",    ICON_APP,    RGB(0, 190, 220) },
     [TILE_CALENDAR] = { "Calendar", "calendar", ICON_APP,    RGB(190, 120, 240) },
+#ifdef HMH_WAVE
     [TILE_WEB] = { "Wave",     "wave",      ICON_APP,    RGB(70, 150, 240) },
+#endif
     [TILE_FILES] = { "Files",    "files",    ICON_FOLDER, RGB(240, 200, 90) },
     [TILE_READER] = { "Reader",   "reader",   ICON_APP,    RGB(110, 170, 255) },
     [TILE_MANUAL] = { "Manual",   "reader",   ICON_DOC,    RGB(110, 170, 255), "/usr/share/hmh/manual.txt" },
@@ -145,20 +151,31 @@ static void desk_cell(int idx, int *cx, int *cy, int *cw, int *ch)
 static void draw_desktop_icons(void)
 {
     static const char *zh[TILE_COUNT]={
-        [TILE_CLOCK]="时钟", [TILE_CALENDAR]="日历", [TILE_WEB]="网页", [TILE_FILES]="文件",
+        [TILE_CLOCK]="时钟", [TILE_CALENDAR]="日历",
+#ifdef HMH_WAVE
+        [TILE_WEB]="网页",
+#endif
+        [TILE_FILES]="文件",
         [TILE_READER]="阅读", [TILE_MANUAL]="手册", [TILE_SETTINGS]="设置", [TILE_DATA]="数据"
     };
     for(int i=0;i<N_DESK;i++){
         int x,y,w,h;
         desk_cell(i,&x,&y,&w,&h);
+        if(x+w+28<=g_screen.cx0 || x-28>=g_screen.cx1 ||
+           y+h+32<=g_screen.cy0 || y-20>=g_screen.cy1) continue;
         int hot=i==g_desk_hover || i==g_desk_sel;
         float lift=desk_lift[i].x, show=intro_running?reveal[i]:1;
         if(show<=0) continue;
-        float opacity=show*(zoom?unit((.90f-openness)*1.6f):1);
+        float opacity=show;
         if(opacity<=0) continue;
         int size=roundf((w*.55f+lift*7)*(.72f+.28f*show)), label=w>=170?20:w>=130?17:w>=86?15:12;
         int top=y+(h-size-label-9)/2+roundf(28*(1-show)-lift*3);
-        if(hot) lens(x+w/10,y+2,w-w/5,h-4,w*.16f,0);
+        if(hot) {
+            float t=unit(lift);
+            float power=4*t*(1-t);
+            GlassFlow sweep={w*(t-.1f),w*.34f,power,5*power};
+            lens_flow(x+w/10,y+2,w-w/5,h-4,w*.16f,0,sweep);
+        }
         int left=x+(w-size)/2;
         tile(i,left,top,size,hot?1:0);
         if(show>.15f) shell_text(x+w/2,top+size+label+6,lang()==LANG_ZH?zh[i]:g_desk_items[i].label,label,0);
@@ -170,7 +187,7 @@ static void draw_desktop_icons(void)
             }
         }
     }
-    if(g_screen.w>=760) {
+    if(g_screen.w>=760 && g_screen.cx1>g_screen.w*72/100-grid_step()*2-32) {
         int yy,mo,dd,hh,mm,ss,wd;
         sys_now(&yy,&mo,&dd,&hh,&mm,&ss,&wd);
         static const char *days[]={"Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"};

@@ -1,0 +1,39 @@
+"Check the public image payload independently of the host filesystem."
+import gzip
+import sys
+from pathlib import Path
+
+def unpack(raw):
+    pos = 0
+    entries = {}
+    while True:
+        h = raw[pos:pos + 110]
+        if len(h) != 110 or h[:6] != b'070701':
+            raise ValueError('invalid newc header')
+        size = int(h[54:62], 16)
+        length = int(h[94:102], 16)
+        pos += 110
+        name = raw[pos:pos + length - 1].decode().removeprefix('./')
+        pos = (pos + length + 3) & ~3
+        if name == 'TRAILER!!!':
+            if any(raw[pos:]):
+                raise ValueError('unexpected appended data')
+            return entries
+        if name in entries or pos + size > len(raw):
+            raise ValueError(f'duplicate or incomplete entry: {name}')
+        entries[name] = raw[pos:pos + size]
+        pos = (pos + size + 3) & ~3
+
+files = unpack(gzip.decompress(Path(sys.argv[1]).read_bytes()))
+expected = {'bin/busybox', 'bin/hmh-gui', 'bin/sh', 'etc/inittab', 'init'}
+expected.update('usr/share/hmh/' + item for item in (
+    'LICENSE', 'NOTICE', 'OFL.txt', 'cjk16.bin', 'fonts/OFL-Arabic.txt',
+    'fonts/han.bin', 'manual.txt'))
+actual = {name for name, content in files.items() if content}
+if actual != expected:
+    raise SystemExit(f'Unexpected or missing live files: {actual ^ expected}')
+gui = files['bin/hmh-gui']
+if not gui.startswith(b'\x7fELF') or any(marker in gui for marker in (
+        b'wave:home', b'wave:deck', b'hmh-stream', b'hmh-js', b'hmh.wave=', b'/usr/share/hmh/wave')):
+    raise SystemExit('Expected the standalone desktop without Wave')
+print(f'Live check passed, {len(actual)} payload files, no bundled browser')

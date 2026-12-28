@@ -707,7 +707,7 @@ static void draw(App *a, Canvas *c)
     cal_layout(&l, w, h);
 
     /* window background: a soft vertical gradient behind the cards */
-    gradient_v(c, 0, 0, w, h, theme.bg, theme.bg2);
+    wm_glass(c,0,0,w,h,0,theme.bg,168,GLASS_BASE);
 
     draw_month_grid(c, s, &l);
     draw_details(c, s, &l);

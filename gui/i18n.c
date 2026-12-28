@@ -14,7 +14,9 @@ static const Entry dict[] = {
     { "HMH OS",            "HMH 系统" },
     { "Clock",             "时钟" },
     { "Calendar",          "万年历" },
+#ifdef HMH_WAVE
     { "Wave",              "Wave 网页" },
+#endif
     { "Files",             "文件" },
     { "Settings",          "设置" },
     { "Data",              "数据盘" },

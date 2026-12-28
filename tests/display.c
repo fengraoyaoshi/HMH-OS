@@ -1,6 +1,7 @@
 #include "gui.h"
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 #include <stdlib.h>
 static time_t stamp=1770000001;
@@ -60,10 +61,53 @@ int main(void) {
         assert(full==0);
         assert(step==0 ? partial==360 : idle==360);
         if(step==1) {
-            wm_open("wave");
+            wm_open("reader");
             for(int t=12000;t<13000;t+=50) {send(EV_TICK,0,0,t);gui_frame(t);}
         }
     }
     puts("PASS: aspect ratios, minute rollover, idle and pointer-only redraws");
+    /* Move Reader by its title bar. Rebuild the visible frame strictly from
+     * reported damage, including while the pointer crosses the bounds. */
+    send(EV_MOUSE_DOWN,320,50,20000);
+    assert(gui_frame(20000));
+    size_t bytes=(size_t)w*h*4;
+    unsigned *copy=malloc(bytes);
+    assert(copy);
+    memcpy(copy,fb,bytes);
+    int path[][2]={{340,62},{610,120},{810,124},{1919,1079},{0,0},{1,1},{320,50}};
+    for(int i=0;i<7;i++) {
+        unsigned now=20016+16*i;
+        send(EV_MOUSE_MOVE,path[i][0],path[i][1],now);
+        assert(gui_frame(now));
+        GuiDamage box[2];
+        assert(gui_damage_rects(box)==2);
+        for(int k=0;k<2;k++) {
+            GuiDamage b=box[k];
+            assert(b.x>=0 && b.y>=0 && b.w>0 && b.h>0 && b.x+b.w<=w && b.y+b.h<=h);
+            for(int j=0;j<b.h;j++) {
+                size_t off=(size_t)(b.y+j)*w+b.x;
+                memcpy(copy+off,fb+off,b.w*4);
+            }
+        }
+        assert(!memcmp(copy,fb,bytes));
+    }
+    /* A mapped front surface must not touch the shadow. A second drag
+     * over the same path must converge with the buffered implementation. */
+    unsigned *shadow=malloc(bytes);
+    assert(shadow);
+    memcpy(shadow,fb,bytes);
+    for(int i=0;i<7;i++) {
+        unsigned now=20160+16*i;
+        send(EV_MOUSE_MOVE,path[i][0],path[i][1],now);
+        assert(gui_frame_to(now,copy)==2);
+        assert(!memcmp(shadow,fb,bytes));
+        if(!i) assert(memcmp(shadow,copy,bytes));
+    }
+    assert(!memcmp(copy,fb,bytes));
+    free(shadow);
+    send(EV_MOUSE_UP,320,50,20300);
+    assert(gui_frame_to(20300,copy)==1);
+    free(copy);
+    puts("PASS: title drag, reversal, screen edges and partial presentation");
     free(fb);
 }

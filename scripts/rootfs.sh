@@ -1,5 +1,5 @@
 #!/bin/sh
-# Minimal public preview. MEDIA=1 adds Wave, JS and ALSA on Alpine x86_64.
+# Volatile live desktop. Never import an existing root filesystem.
 set -eu
 : "${BUSYBOX:?Specify an x86-64 static BusyBox with init and shell}"
 root=$(mktemp -d)
@@ -11,13 +11,13 @@ chmod 1777 "$root/tmp"
 install -m755 "$BUSYBOX" "$root/bin/busybox"
 ln -s busybox "$root/bin/sh"
 install -m755 build/hmh-gui "$root/bin/"
+strip "$root/bin/hmh-gui"
 install -m755 system/init "$root/init"
 install -m644 system/inittab "$root/etc/inittab"
 install -m644 gui/cjk16.bin gui/OFL.txt LICENSE NOTICE "$root/usr/share/hmh/"
-if [ "${MEDIA:-0}" = 1 ]; then
-    sh scripts/install-wave.sh "$root" build/hmh-stream assets/wave \
-        assets/licenses/ffmpeg/COPYING.LGPLv2.1 build/hmh-js
-    install -m755 system/dhcp "$root/bin/wave-dhcp"
-fi
-(cd "$root" && find . | cpio -o -H newc) > build/rootfs.cpio
-gzip -f build/rootfs.cpio
+mkdir -p "$root/usr/share/hmh/fonts"
+install -m644 assets/fonts/han.bin "$root/usr/share/hmh/fonts/"
+install -m644 assets/licenses/noto-naskh/OFL.txt "$root/usr/share/hmh/fonts/OFL-Arabic.txt"
+install -m644 system/manual.txt "$root/usr/share/hmh/manual.txt"
+(cd "$root" && find . | sort | cpio -o -H newc) > build/rootfs.cpio
+gzip -nf build/rootfs.cpio

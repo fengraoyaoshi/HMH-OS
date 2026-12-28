@@ -1,6 +1,6 @@
 # Memory, disk size and hardware testing
 
-> Historical desktop-only baseline. The Wave build has a different memory profile. See [current results](performance.md).
+> Historical desktop-only baseline. The Wave build has a different memory profile. See [current results](https://github.com/fengraoyaoshi/HMH-OS/blob/723d538/docs/performance.md).
 
 
 [Home](../README.md) · [Renderer design](architecture-en.md) · [Raw CSV](memory.csv)

@@ -1,6 +1,6 @@
 # 内存账本与硬件验证
 
-> 这是早期纯桌面预览的历史记录。带 Wave 的版本请看[新测试](performance.md)。
+> 这是早期纯桌面预览的历史记录。带 Wave 的版本请看[新测试](https://github.com/fengraoyaoshi/HMH-OS/blob/723d538/docs/performance.md)。
 
 
 [首页](../README.md) · [架构](architecture.md) · [English](measurements.md)

@@ -8,23 +8,4 @@ mount -t tmpfs tmpfs /tmp
 mkdir -p /dev/pts /data/hmh /data/docs /run /var/log
 mount -t devpts devpts /dev/pts
 ip link set lo up 2>/dev/null
-[ ! -x /bin/wave-audio ] || /bin/wave-audio
-# The optional host preview exports a private read-only virtual FAT disk.
-# Never probe or mount a disk during a normal standalone boot.
-if grep -qw 'hmh.media=1' /proc/cmdline; then
-    tries=0
-    while [ "$tries" -lt 30 ] && [ ! -b /dev/vda1 ]; do
-        sleep 0.1
-        tries=$((tries+1))
-    done
-    if mount -t vfat -o ro,nosuid,nodev,noexec /dev/vda1 /data; then
-        echo 'Wave media: read-only' >/dev/ttyS0
-    else
-        echo 'Wave media: could not mount the preview disk' >/dev/ttyS0
-    fi
-fi
-# The standalone preview uses volatile storage. Networking is opt-in.
-if [ -x /bin/wave-dhcp ] && grep -qw hmh.dhcp=1 /proc/cmdline; then
-    (ip link set eth0 up && udhcpc -i eth0 -q -n -t 4 -s /bin/wave-dhcp) >/tmp/net.log 2>&1 &
-fi
 exec /bin/busybox init
