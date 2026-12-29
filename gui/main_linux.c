@@ -325,7 +325,10 @@ static int g_disp_gen;
 /* ---------------------------------------------------------------- */
 #ifndef HMH_HOST
 #define DRM_MAX_CARDS 4
-#define DRM_MAX_MODES 64
+#ifndef DRM_MODE_CONNECTOR_VIRTUAL
+#define DRM_MODE_CONNECTOR_VIRTUAL 15
+#endif
+#define DRM_MAX_MODES 256
 
 /* the uapi header leaves the connector status values to libdrm */
 #ifndef DRM_MODE_CONNECTED
@@ -601,7 +604,7 @@ static int drm_open(void)
     unsigned int ncrtcs = 0, nconns = 0, nencs = 0;
     struct drm_mode_modeinfo modes[DRM_MAX_MODES];
     unsigned int chosen_conn = 0, chosen_enc = 0;
-    int nmodes = 0, pref = -1;
+    int nmodes = 0, pref = -1, qhd = -1, virtual_output = 0;
     const char *err = NULL;
     int fd = -1;
     int i;
@@ -672,7 +675,7 @@ static int drm_open(void)
         if (conn.connection != DRM_MODE_CONNECTED || conn.count_modes == 0)
             continue;
 
-        mcount = conn.count_modes < 256 ? conn.count_modes : 256;
+        mcount = conn.count_modes < DRM_MAX_MODES ? conn.count_modes : DRM_MAX_MODES;
         ecount = conn.count_encoders < 16 ? conn.count_encoders : 16;
         cmodes = calloc(mcount, sizeof *cmodes);
         if (!cmodes) continue;
@@ -702,15 +705,22 @@ static int drm_open(void)
                 break;
             }
         }
-        if(getenv("HMH_VM_2K")) {
-            for(j=0;j<conn.count_modes && j<mcount && j<DRM_MAX_MODES;j++)
-                if(cmodes[j].hdisplay==2560 && cmodes[j].vdisplay==1440) {pick=(int)j;break;}
-        }
         if (pick < 0 || pick >= DRM_MAX_MODES)
             pick = (first >= 0 && first < DRM_MAX_MODES) ? first : -1;
         if (pick >= 0) {
-            nmodes = (int)(conn.count_modes < DRM_MAX_MODES
-                         ? conn.count_modes : DRM_MAX_MODES);
+            nmodes = (int)(conn.count_modes < mcount ? conn.count_modes : mcount);
+            virtual_output = conn.connector_type == DRM_MODE_CONNECTOR_VIRTUAL;
+            /* Physical displays keep their preferred timing by default.
+             * Only try an advertised QHD mode, then fall back on failure. */
+            int smaller_vm = virtual_output && cmodes[pick].hdisplay <= 2560 &&
+                             cmodes[pick].vdisplay <= 1440 && !getenv("HMH_COMPAT");
+            if(smaller_vm || getenv("HMH_QHD") || getenv("HMH_VM_2K")) {
+                for(j=0;j<(unsigned)nmodes;j++) {
+                    if(cmodes[j].hdisplay!=2560 || cmodes[j].vdisplay!=1440) continue;
+                    if(qhd<0 || cmodes[j].vrefresh==60) qhd=(int)j;
+                    if((int)j==pick) { qhd=pick;break; }
+                }
+            }
             memcpy(modes, cmodes, (size_t)nmodes * sizeof modes[0]);
             pref = pick;
             chosen_conn = conn_ids[i];
@@ -799,10 +809,15 @@ static int drm_open(void)
         }
     }
 
+    if(qhd>=0 && qhd!=pref && drm_apply_mode(qhd,&err)) {
+        pref=qhd;
+    } else if(!drm_apply_mode(pref,&err)) {
+        goto fail;
+    }
     g_drm.panel_w = (int)modes[pref].hdisplay;
     g_drm.panel_h = (int)modes[pref].vdisplay;
-    if (!drm_apply_mode(pref, &err))
-        goto fail;
+    if(virtual_output && g_drm.panel_w==2560 && g_drm.panel_h==1440)
+        setenv("HMH_VM_2K","1",1);
 
     g_panel_w = g_drm.panel_w;
     g_panel_h = g_drm.panel_h;
@@ -1110,6 +1125,8 @@ static int boot_options(char wave[256])
     char word[256];
     int eco=0;
     while(fscanf(file,"%255s",word)==1) {
+        if(!strcmp(word,"hmh.compat=1")) setenv("HMH_COMPAT","1",1);
+        if(!strcmp(word,"hmh.qhd=1")) setenv("HMH_QHD","1",1);
         if(!strcmp(word,"hmh.vm=2k")) setenv("HMH_VM_2K","1",1);
         if(!strcmp(word,"hmh.eco=1")) eco=1;
 #ifdef HMH_WAVE

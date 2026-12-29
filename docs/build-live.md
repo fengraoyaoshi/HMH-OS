@@ -1,11 +1,11 @@
-# Rebuild the 0.3.0 live ISO
+# Rebuild the 0.3.1 live ISO
 
-Download the [release assets](https://github.com/fengraoyaoshi/HMH-OS/releases/tag/v0.3.0). The file named `HMH-OS-0.3.0-sources.tar.gz` includes the OS checkout at the release tag, the Linux and BusyBox archives, GRUB packaging sources, the JPEG library and musl inputs. GitHub's automatic source links include only the OS checkout. Verify the downloads in an empty directory.
+Download the [release assets](https://github.com/fengraoyaoshi/HMH-OS/releases/tag/v0.3.1). The file named `HMH-OS-0.3.1-sources.tar.gz` includes the OS checkout at the release tag, the Linux and BusyBox archives, GRUB packaging sources, the JPEG library and musl inputs. GitHub's automatic source links include only the OS checkout. Verify the downloads in an empty directory.
 
 ```sh
 sha256sum --check SHA256SUMS
-tar xzf HMH-OS-0.3.0-sources.tar.gz
-cd HMH-OS-0.3.0-sources
+tar xzf HMH-OS-0.3.1-sources.tar.gz
+cd HMH-OS-0.3.1-sources
 root=$PWD
 ```
 
@@ -56,7 +56,7 @@ The public packaging path builds a fresh initramfs. It contains a BusyBox enviro
 
 ## Release tests
 
-The 0.3.0 ISO was booted with QEMU under WHPX, 512 MiB RAM, no network and no persistent guest data disk. BIOS and UEFI booted from both CD and an emulated USB stick. VirtIO used DRM at 1280 × 800 and 2560 × 1440. The BIOS standard VGA test used fbdev at 1920 × 1080. Tests exercised Clock, minimize and restore, fullscreen, bottom-edge Dock reveal and Settings over a running clock. These are virtual hardware results.
+The 0.3.1 ISO was booted with QEMU under WHPX, 512 MiB RAM, no network and no persistent guest data disk. BIOS and UEFI booted from both CD and an emulated USB stick. The default QEMU VirtIO (DRM) and standard VGA (fbdev) configurations both reached 2560 × 1440 with a 1:1 desktop. The tests switched to a 1920 × 1080 render size and back to native QHD. A 3840 × 2160 VirtIO output retained 2× Auto scaling. The compatibility entry produced 1024 × 768 on standard VGA. The tests also exercised Clock, minimize and restore, fullscreen, bottom-edge Dock reveal and Settings over a running clock. These are virtual hardware results.
 
 ## 中文概要
 

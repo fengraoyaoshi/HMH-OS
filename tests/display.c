@@ -18,7 +18,7 @@ static void send(int type,int x,int y,unsigned ms) {
 int main(void) {
     static const int sizes[][2]={
         {640,480},{800,600},{1024,768},{1280,800},{1280,1024},{1366,768},
-        {1920,1080},{1920,1200},{2560,1440},{3440,1440},{3840,2160},{1080,1920}
+        {1280,720},{1920,1080},{1920,1200},{2560,1440},{2560,1600},{3440,1440},{3840,2160},{1080,1920}
     };
     for(size_t i=0;i<sizeof sizes/sizeof sizes[0];i++) {
         int pw=sizes[i][0],ph=sizes[i][1];
@@ -28,6 +28,9 @@ int main(void) {
             assert(rw>0 && rh>0 && rw<=pw && rh<=ph);
             assert(abs(rw*ph-rh*pw)<=ph);
             if(mode==DISP_NATIVE) assert(rw==pw && rh==ph);
+            if(mode==DISP_AUTO && pw<3840) assert(rw==pw && rh==ph);
+            if(mode==DISP_1440P && pw==2560 && ph==1440)
+                assert(rw==2560 && rh==1440);
             if(mode==DISP_AUTO && pw==3840) assert(rw==1920 && rh==1080);
             if(mode==DISP_480P && pw==1280 && ph==800) assert(rw==768 && rh==480);
         }
@@ -65,7 +68,7 @@ int main(void) {
             for(int t=12000;t<13000;t+=50) {send(EV_TICK,0,0,t);gui_frame(t);}
         }
     }
-    puts("PASS: aspect ratios, minute rollover, idle and pointer-only redraws");
+    puts("PASS: QHD 1:1, 4K Auto, aspect ratios, minute rollover, idle and pointer-only redraws");
     /* Move Reader by its title bar. Rebuild the visible frame strictly from
      * reported damage, including while the pointer crosses the bounds. */
     send(EV_MOUSE_DOWN,320,50,20000);

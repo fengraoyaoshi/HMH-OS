@@ -2,11 +2,19 @@
 
 A small x86-64 Linux desktop with a software compositor, glass controls and a window manager written in C. Boot it from a single live ISO or render the desktop to a file on Linux.
 
-**[Download 0.3.0 for x86-64](https://github.com/fengraoyaoshi/HMH-OS/releases/download/v0.3.0/HMH-OS-0.3.0-x86_64.iso)** · [Checksums and sources](https://github.com/fengraoyaoshi/HMH-OS/releases/tag/v0.3.0) · [Architecture](docs/architecture-en.md) · [中文概要](#中文概要)
+**[Download 0.3.1 for x86-64](https://github.com/fengraoyaoshi/HMH-OS/releases/download/v0.3.1/HMH-OS-0.3.1-x86_64.iso)** · [Checksums and sources](https://github.com/fengraoyaoshi/HMH-OS/releases/tag/v0.3.1) · [Architecture](docs/architecture-en.md) · [中文概要](#中文概要)
 
 ![HMH OS live desktop with Clock, Calendar, Files, Reader, Settings and a compact Dock](docs/desktop.png)
 
-## What changed in 0.3.0
+## Native 2K in 0.3.1
+
+On a 2560 × 1440 output, Auto now renders all 2560 × 1440 pixels. In 0.3.0, Auto could render at 1280 × 720 and then enlarge the result. On a 3840 × 2160 output, Auto still uses a 1920 × 1080 desktop.
+
+Open **Settings → Display** to compare **Panel** (active output) with **Render** (desktop pixels). If Panel already shows 2560 × 1440, select **2K Native** for a 1:1 image. In 0.3.0 the same control is called **Native**. If Panel itself shows 1280 × 720, try the second boot entry. The firmware or graphics driver must offer the higher mode.
+
+[See both resolution readings in the 2K VM](docs/qhd.png)
+
+## Desktop features
 
 - **Windows stay alive in the background.** Minimize an application to keep its state, use the extra task buttons to restore it, or press Alt+Tab. The Dock grows with the task list.
 - **Fullscreen uses the whole screen.** Move the pointer to the bottom edge to slide the Dock into view. Leave the Dock to retract it.
@@ -17,15 +25,15 @@ A small x86-64 Linux desktop with a software compositor, glass controls and a wi
 
 ## Boot the QEMU demo
 
-Download the ISO and `SHA256SUMS` from the same release. Check the digest before booting. On Windows use `Get-FileHash .\HMH-OS-0.3.0-x86_64.iso -Algorithm SHA256`. On Linux run the following commands in the download directory.
+Download the ISO and `SHA256SUMS` from the same release. Check the digest before booting. On Windows use `Get-FileHash .\HMH-OS-0.3.1-x86_64.iso -Algorithm SHA256`. On Linux run the following commands in the download directory.
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
 qemu-system-x86_64 -m 512M -smp 2 -nic none -vga virtio \
-  -device virtio-tablet-pci -boot d -cdrom HMH-OS-0.3.0-x86_64.iso
+  -device virtio-tablet-pci -boot d -cdrom HMH-OS-0.3.1-x86_64.iso
 ```
 
-This is a RAM-only live preview. It starts without a disk, does not install itself, and loses session files on shutdown. Leave valuable writable disks detached. The desktop runs as root. Use an isolated VM. The first menu entry starts the ordinary desktop. To try the 2K profile, replace `-vga virtio` with `-vga none -device virtio-vga,xres=2560,yres=1440` and choose the second entry.
+This is a RAM-only live preview. It starts without a disk, does not install itself, and loses session files on shutdown. Leave valuable writable disks detached. The desktop runs as root. Use an isolated VM. The first menu entry requests 2K on QEMU VirtIO. To advertise QHD explicitly, replace `-vga virtio` with `-vga none -device virtio-vga,xres=2560,yres=1440`. The second entry also requests 2K on supported physical DRM outputs. Use **Compatibility display** if the screen stays blank.
 
 The hybrid ISO supports BIOS and x86-64 UEFI with Secure Boot off. If writing to a spare USB drive, use raw image mode and verify the target first. This overwrites the selected drive. The public build uses the reference kernel and a minimal userspace. Wireless firmware, connection services, Bluetooth utilities, persistent storage and proprietary graphics drivers are outside this live image. The kernel config alone does not establish hardware compatibility.
 
@@ -67,6 +75,8 @@ make -j4 iso KERNEL=/path/to/bzImage BUSYBOX=/path/to/busybox
 
 ## 中文概要
 
-HMH OS 是一个基于 Linux 的轻量桌面实验。0.3.0 提供可启动的 x86-64 [Live ISO](https://github.com/fengraoyaoshi/HMH-OS/releases/tag/v0.3.0)，支持窗口堆叠、后台保活、最小化、动态任务栏和触底呼出的全屏 Dock。[Wave](https://github.com/fengraoyaoshi/HMH-Wave) 已独立，默认镜像不含浏览器。
+HMH OS 是一个基于 Linux 的轻量桌面实验。0.3.1 提供可启动的 x86-64 [Live ISO](https://github.com/fengraoyaoshi/HMH-OS/releases/tag/v0.3.1)，支持窗口堆叠、后台保活、最小化、动态任务栏和触底呼出的全屏 Dock。[Wave](https://github.com/fengraoyaoshi/HMH-Wave) 已独立，默认镜像不含浏览器。
+
+0.3.1 修复了 2K 屏幕在自动模式下只按 1280×720 绘制的问题。打开「设置 → 显示」，确认输出和渲染分辨率均为 2560×1440。旧版用户若输出已是 2K，可直接选「原生」。若输出本身只有 1280×720，请尝试新版启动菜单第二项，能否切到 2K 取决于固件或驱动提供的模式。
 
 建议先用虚拟机体验。系统运行在内存中，关机后文件会消失。公开镜像未打包无线固件和联网服务。写入 U 盘会覆盖目标盘，请事先备份并核对盘符。可查看[中文架构说明](docs/architecture.md)和[构建指南](docs/build-live.md)。

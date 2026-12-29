@@ -1,4 +1,4 @@
-HMH OS 0.3.0   /   Live desktop
+HMH OS 0.3.1   /   Live desktop
 
 Double-click an icon, or click its Dock button.
 Drag a window by its title. Double-click the title to maximize it.
@@ -6,6 +6,9 @@ Alt+M or F9 hides a window. Click its task to bring it back.
 Alt+Tab cycles through applications. Alt+F4 closes one.
 F11 switches fullscreen. Touch the bottom edge to see the Dock.
 Esc leaves fullscreen. F8 switches on keyboard mouse controls.
+
+Auto keeps a 2560x1440 panel at full resolution. For one-to-one pixels,
+choose Native in Settings / Display. Panel reports the output size.
 
 This live session uses RAM. Changes disappear at shutdown.
 No disk is mounted automatically. The live image includes no browser.

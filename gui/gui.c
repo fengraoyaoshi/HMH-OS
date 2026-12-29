@@ -1849,6 +1849,8 @@ int disp_generation(void) { return g_disp_gen; }
 const char *disp_name(int idx)
 {
     if (idx < 0 || idx >= DISP_PRESETS) idx = DISP_NATIVE;
+    if(idx==DISP_NATIVE && panel_w==2560 && panel_h==1440) return "2K Native";
+    if(idx==DISP_1440P && panel_w*9!=panel_h*16) return "1440p";
     return g_disp_presets[idx].name;
 }
 
@@ -1862,7 +1864,8 @@ void disp_geometry(int mode,int pw,int ph,int *w,int *h)
     if(mode==DISP_AUTO) {
         int scale=pw/1920;
         if(scale>ph/1080) scale=ph/1080;
-        if(pw>=2560 && ph>=1440 && scale<2) scale=2;
+        /* Keep QHD at 1:1. Switch to 2x only if both dimensions
+         * still provide at least a 1920x1080 desktop after scaling. */
         if(scale>1) { *w=(pw+scale/2)/scale; *h=(ph+scale/2)/scale; }
     } else if(mode>=0 && mode<DISP_NATIVE) {
         int target=g_disp_presets[mode].h;

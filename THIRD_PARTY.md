@@ -18,7 +18,7 @@ This software is based in part on the work of the Independent JPEG Group.
 
 ## Live release
 
-The [0.3.0 release](https://github.com/fengraoyaoshi/HMH-OS/releases/tag/v0.3.0) includes a separate corresponding source archive with the kernel, BusyBox and GRUB inputs, configurations, Alpine patches and build instructions. The ISO contains the license texts under /licenses, including the [Linux terms](assets/licenses/linux/COPYING). The source checkout also includes the kernel configuration and optional display patch. The regular desktop does not require browser libraries.
+The [0.3.1 release](https://github.com/fengraoyaoshi/HMH-OS/releases/tag/v0.3.1) includes a separate corresponding source archive with the kernel, BusyBox and GRUB inputs, configurations, Alpine patches and build instructions. The ISO contains the license texts under /licenses, including the [Linux terms](assets/licenses/linux/COPYING). The source checkout also includes the kernel configuration and optional display patch. The regular desktop does not require browser libraries.
 
 ## Rebuilding font data
 

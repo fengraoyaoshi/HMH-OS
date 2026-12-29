@@ -236,6 +236,7 @@ static const Entry dict[] = {
     { "Refresh",           "刷新" },
     { "Auto",              "自动" },
     { "Native",            "原生" },
+    { "2K Native",         "2K 原生" },
     { "panel size",        "面板尺寸" },
     { "Auto scales high-resolution displays.", "自动模式会调整高分辨率屏幕的界面大小。" },
     { "All sizes follow the display aspect ratio.",
