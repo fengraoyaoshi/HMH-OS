@@ -10,6 +10,8 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo apt-get update && sudo apt-get install -y libjpeg-dev
+      - name: Test downloads with loopback HTTP and HTTPS fixtures
+        run: make fetch-test
       - name: Compare the full C and SSE2 desktop traces
         run: |
           make -j2 check desktop-test compose-test

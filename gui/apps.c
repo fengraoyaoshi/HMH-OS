@@ -12,6 +12,7 @@ extern App app_calendar;
 extern App app_clock;
 extern App app_files;
 extern App app_reader;
+extern App app_downloads;
 
 App *g_apps[MAX_APPS];
 int g_napps;
@@ -26,6 +27,7 @@ void apps_register_all(void)
 #endif
     g_apps[g_napps++] = &app_files;
     g_apps[g_napps++] = &app_reader;
+    g_apps[g_napps++] = &app_downloads;
     g_apps[g_napps++] = &app_settings;
 }
 

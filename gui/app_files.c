@@ -652,6 +652,7 @@ typedef struct Files {
     unsigned long long disk_total;
     unsigned long long disk_free;
     unsigned disk_ms;
+    unsigned download_generation;
     char launch_seen[PATH_LEN];
 
     char note[176];
@@ -1265,7 +1266,7 @@ static int fs_load(Files *s, const char *path)
         while ((de = readdir(d)) != NULL) {
             struct stat st;
             char full[PATH_LEN];
-            if (!de->d_name[0]) continue;
+            if (!de->d_name[0] || (!strcmp(path,"/data/Downloads") && !strcmp(de->d_name,".partial"))) continue;
             if (de->d_name[0] == '.' &&
                 (de->d_name[1] == 0 || (de->d_name[1] == '.' && de->d_name[2] == 0)))
                 continue;
@@ -1352,7 +1353,7 @@ static int fs_children(const char *path, char names[][NAME_LEN], char kinds[],
                 char full[PATH_LEN];
                 struct stat st;
                 char kind;
-                if (!de->d_name[0]) continue;
+                if (!de->d_name[0] || (!strcmp(path,"/data/Downloads") && !strcmp(de->d_name,".partial"))) continue;
                 if (de->d_name[0] == '.' &&
                     (de->d_name[1] == 0 ||
                      (de->d_name[1] == '.' && de->d_name[2] == 0)))
@@ -2806,6 +2807,10 @@ static void tick(App *a, unsigned now_ms)
         nav_to(a, launch, 1);
     }
 
+    if (!s->view_mode && s->download_generation != downloads_generation()) {
+        s->download_generation = downloads_generation();
+        if (!strcmp(s->cwd, "/data/Downloads")) reload_dir(a);
+    }
     if (s->note[0]) {
         if (s->note_ms == 0) {
             s->note_ms = now_ms;

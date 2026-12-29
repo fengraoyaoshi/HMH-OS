@@ -26,7 +26,7 @@ enum DesktopIcon {
     TILE_WEB,
 #endif
     TILE_FILES,
-    TILE_READER, TILE_MANUAL, TILE_SETTINGS, TILE_DATA, TILE_COUNT
+    TILE_READER, TILE_MANUAL, TILE_SETTINGS, TILE_DATA, TILE_DOWNLOADS, TILE_COUNT
 };
 
 static const DesktopItem g_desk_items[TILE_COUNT] = {
@@ -39,6 +39,7 @@ static const DesktopItem g_desk_items[TILE_COUNT] = {
     [TILE_READER] = { "Reader",   "reader",   ICON_APP,    RGB(110, 170, 255) },
     [TILE_MANUAL] = { "Manual",   "reader",   ICON_DOC,    RGB(110, 170, 255), "/usr/share/hmh/manual.txt" },
     [TILE_SETTINGS] = { "Settings", "settings", ICON_APP,    RGB(240, 180, 60) },
+    [TILE_DOWNLOADS] = { "Downloads", "downloads", ICON_APP, RGB(18,185,150) },
     [TILE_DATA] = { "Data",     "files",    ICON_FOLDER, RGB(240, 200, 90) },
 };
 #define N_DESK ((int)(sizeof g_desk_items / sizeof g_desk_items[0]))
@@ -178,7 +179,9 @@ static void draw_desktop_icons(void)
         }
         int left=x+(w-size)/2;
         tile(i,left,top,size,hot?1:0);
-        if(show>.15f) shell_text(x+w/2,top+size+label+6,lang()==LANG_ZH?zh[i]:g_desk_items[i].label,label,0);
+        if(show>.15f && lang()==LANG_ZH && i==TILE_DOWNLOADS)
+            ui_label(&g_screen,x+w/2-label,top+size+5,label*3,"下载",C_WHITE,label,W_BOLD);
+        else if(show>.15f) shell_text(x+w/2,top+size+label+6,lang()==LANG_ZH?zh[i]:g_desk_items[i].label,label,0);
         if(opacity<1 && g_wall) {
             int bottom=y+h+30<g_screen.h?y+h+30:g_screen.h;
             for(int j=y;j<bottom;j++) for(int k=x;k<x+w;k++) {

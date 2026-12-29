@@ -1,0 +1,22 @@
+#!/bin/sh
+# BusyBox udhcpc supplies the address, netmask, routers and DNS servers.
+case "$1" in
+    deconfig)
+        ip -4 addr flush dev "$interface"
+        rm -f /run/wired /etc/resolv.conf
+        ;;
+    bound|renew)
+        ifconfig "$interface" "$ip" netmask "${subnet:-255.255.255.0}" up || exit 1
+        ip -4 route del default dev "$interface" 2>/dev/null
+        for gateway in $router; do
+            ip -4 route add default via "$gateway" dev "$interface" && break
+        done
+        : > /etc/resolv.new
+        for ns in $dns; do
+            case "$ns" in *[!0-9.]*|'') continue;; esac
+            printf 'nameserver %s\n' "$ns" >> /etc/resolv.new
+        done
+        mv /etc/resolv.new /etc/resolv.conf
+        printf '%s %s\n' "$interface" "$ip" > /run/wired
+        ;;
+esac

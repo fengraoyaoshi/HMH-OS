@@ -4,6 +4,7 @@
 #define _GNU_SOURCE
 #include "gui.h"
 #include "pixels.h"
+#include "text_metrics.h"
 
 
 #include <stdlib.h>
@@ -1392,7 +1393,7 @@ static void draw_window(void)
 
     /* The window occludes the wallpaper. Cache the blur, and only shade
        the visible perimeter for high throughput web content. */
-    int prefs=!strcmp(g_active->id,"settings");
+    int prefs=!strcmp(g_active->id,"settings") || !strcmp(g_active->id,"downloads");
     int web=gui_web_active() || prefs;
     if(web) {
         lens(g_win_x-2,g_win_y-2,g_win_w+4,TITLEBAR_H+8,15,1);
@@ -1734,6 +1735,7 @@ void gui_event(const Event *e)
         break;
 
     case EV_TICK:
+        downloads_pump(e->now_ms);
         tick_background(e->now_ms);
         if (g_active && g_active->tick) g_active->tick(g_active, e->now_ms);
         /* Ticks advance app state. Redraw only when a visible value

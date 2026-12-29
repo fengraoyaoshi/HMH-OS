@@ -8,4 +8,12 @@ mount -t tmpfs tmpfs /tmp
 mkdir -p /dev/pts /data/hmh /data/docs /run /var/log
 mount -t devpts devpts /dev/pts
 ip link set lo up 2>/dev/null
+# Downloads share a bounded, non-executable tmpfs with their partial files.
+cap=$(awk '/^MemAvailable:/ { n=int($2/3072); print (n>512?512:n) }' /proc/meminfo)
+mkdir -p /data/Downloads
+if [ "${cap:-0}" -gt 0 ] && mount -t tmpfs -o "size=${cap}m,uid=65534,gid=65534,mode=0755,noexec,nodev,nosuid" tmpfs /data/Downloads; then
+    mkdir -m 700 /data/Downloads/.partial
+    chown 65534:65534 /data/Downloads/.partial
+fi
+/bin/network >/dev/null 2>&1 &
 exec /bin/busybox init

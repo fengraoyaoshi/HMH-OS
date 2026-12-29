@@ -9,6 +9,8 @@ The [Apache License, Version 2.0](LICENSE) (SPDX identifier `Apache-2.0`) covers
 | Noto Sans SC | Desktop masks in `gui/shell_type.inc` and `gui/ui_type.inc`, shared text masks in `gui/text_masks.inc` and `assets/fonts/han.bin` | [Google Fonts](https://github.com/google/fonts/tree/main/ofl/notosanssc) · [SIL OFL 1.1](gui/OFL.txt) |
 | Noto Naskh Arabic | Selected glyphs in `gui/text_masks.inc` | [Google Fonts](https://github.com/google/fonts/tree/main/ofl/notonaskharabic) · [SIL OFL 1.1](assets/licenses/noto-naskh/OFL.txt) |
 | Linux 6.12.119 | Reference configuration and [optional virtio-gpu fix](configs/virtio-damage-6.12.119.patch). The patch includes the original driver notice. The bootable release includes the patched kernel. | [Linux COPYING](https://github.com/torvalds/linux/blob/master/COPYING) |
+| Go 1.27.5 | Runtime and standard library linked into the download worker | [BSD notices](assets/licenses/go/) · [Go sources](https://go.dev/dl/) |
+| Mozilla CA certificates | Alpine ca-certificates-bundle 20261020-r0 used by the HTTPS client | [Mozilla CA certificate program](https://www.mozilla.org/en-US/about/governance/policies/security-group/certs/) · [MPL 2.0](assets/licenses/mozilla/MPL-2.0.txt) |
 | BusyBox 1.36.1 | Static shell, init and utilities | [GPL-2.0](assets/licenses/busybox/LICENSE) |
 | GRUB 2.12-r7 | BIOS and UEFI bootloader, Alpine package | [GPL-3.0](assets/licenses/grub/COPYING) |
 | musl 1.2.5 | C runtime for the static userspace | [Copyright notices](assets/licenses/musl/COPYRIGHT) |
@@ -18,7 +20,7 @@ This software is based in part on the work of the Independent JPEG Group.
 
 ## Live release
 
-The [0.3.1 release](https://github.com/fengraoyaoshi/HMH-OS/releases/tag/v0.3.1) includes a separate corresponding source archive with the kernel, BusyBox and GRUB inputs, configurations, Alpine patches and build instructions. The ISO contains the license texts under /licenses, including the [Linux terms](assets/licenses/linux/COPYING). The source checkout also includes the kernel configuration and optional display patch. The regular desktop does not require browser libraries.
+The [0.3.2 release](https://github.com/fengraoyaoshi/HMH-OS/releases/tag/v0.3.2) includes a separate corresponding source archive with the kernel, BusyBox and GRUB inputs, configurations, Alpine patches and build instructions. The ISO contains the license texts under /licenses, including the [Linux terms](assets/licenses/linux/COPYING). The source checkout also includes the kernel configuration and optional display patch. The regular desktop does not require browser libraries.
 
 ## Rebuilding font data
 

@@ -1159,7 +1159,7 @@ static int load_file(const char *path)
     if (!path || !path[0]) return 0;
     base_name(path, name, (int)sizeof name);
     if (!name[0]) return 0;
-    is_md = is_md_name(name);
+    is_md = is_md_name(name) || !strcmp(path, "/usr/share/hmh/manual.txt");
 
 #ifdef HMH_HOST
     {
@@ -1806,6 +1806,15 @@ static void event(App *a, const Event *e)
             break;
         }
 
+        /* Only fill the editor. Following a link never starts a transfer. */
+        if (g_rd.hover_link>0 && g_rd.hover_link<=g_nlink && e->button==1) {
+            const Link *l=&gm_link[g_rd.hover_link-1];
+            const char *url=gm_url+l->url_off;
+            if(l->url_len<2048 && (!strncmp(url,"https://",8) || !strncmp(url,"http://",7))) {
+                wm_open_arg("downloads",url);
+                return;
+            }
+        }
         docs_button_rect(&v, &bx, &by, &bw, &bh);
         if (e->x >= bx && e->x < bx + bw && e->y >= by && e->y < by + bh) {
             open_picker();

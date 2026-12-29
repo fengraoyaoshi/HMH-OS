@@ -28,7 +28,7 @@ To boot the desktop, build on x86-64 Linux with static libjpeg, Python 3, cpio a
 make run BUSYBOX=/path/to/static-busybox KERNEL=/path/to/bzImage
 ```
 
-The [packaging script](../scripts/rootfs.sh) assembles a newc archive. [PID 1](../system/init) mounts the virtual filesystems and executes BusyBox init. The default guest has no disk or network, runs as root and logs diagnostics to the serial console without starting a login shell. Keep it isolated. All guest files are volatile.
+The [packaging script](../scripts/rootfs.sh) assembles a newc archive. [PID 1](../system/init) mounts the virtual filesystems and executes BusyBox init. The default VM has no persistent disk. BusyBox starts wired DHCP in the background. The desktop runs as root and logs diagnostics to the serial console without starting a login shell. [Downloads](downloads.md) launches a separate unprivileged worker only when needed. Keep it isolated. All guest files are volatile.
 
 ## Follow a click on Clock
 

@@ -9,7 +9,7 @@ install -m644 build/rootfs.cpio.gz "$tree/boot/initrd.gz"
 install -m644 configs/grub.cfg "$tree/boot/grub/grub.cfg"
 install -m644 LICENSE NOTICE THIRD_PARTY.md "$tree/"
 mkdir -p "$tree/licenses"
-for license in linux busybox grub musl libjpeg-turbo noto-naskh; do
+for license in linux busybox grub musl libjpeg-turbo noto-naskh go mozilla; do
     cp -R "assets/licenses/$license" "$tree/licenses/"
 done
 install -m644 gui/OFL.txt "$tree/licenses/OFL-NotoSansSC.txt"

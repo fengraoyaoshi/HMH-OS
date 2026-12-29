@@ -1,4 +1,4 @@
-HMH OS 0.3.1   /   Live desktop
+HMH OS 0.3.2   /   Live desktop
 
 Double-click an icon, or click its Dock button.
 Drag a window by its title. Double-click the title to maximize it.
@@ -6,6 +6,13 @@ Alt+M or F9 hides a window. Click its task to bring it back.
 Alt+Tab cycles through applications. Alt+F4 closes one.
 F11 switches fullscreen. Touch the bottom edge to see the Dock.
 Esc leaves fullscreen. F8 switches on keyboard mouse controls.
+
+Open Downloads from the Dock. Type a file URL, then press Enter.
+Click a transfer to edit its link. Pause, resume or retry in the list.
+Ctrl+L selects the link. Ctrl+O opens /data/Downloads.
+Downloads continue when the window closes. Files are cleared on reboot.
+Wired Ethernet uses DHCP. The optional Windows launcher sends long URLs.
+[Get release checksums](https://github.com/fengraoyaoshi/HMH-OS/releases/download/v0.3.2/SHA256SUMS)
 
 Auto keeps a 2560x1440 panel at full resolution. For one-to-one pixels,
 choose Native in Settings / Display. Panel reports the output size.

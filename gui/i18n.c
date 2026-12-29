@@ -18,6 +18,7 @@ static const Entry dict[] = {
     { "Wave",              "Wave 网页" },
 #endif
     { "Files",             "文件" },
+    { "Downloads",         "下载" },
     { "Settings",          "设置" },
     { "Data",              "数据盘" },
     { "Reader",            "阅读器" },

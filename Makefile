@@ -27,12 +27,24 @@ check: preview input-test pixels-test scan-test radio-test
 	./build/gui-host --app clock --w 1024 --h 640 --out build --snap clock
 	python3 scripts/check.py
 
-initramfs: build/hmh-gui gui/cjk16.bin
-	BUSYBOX="$(BUSYBOX)" sh scripts/rootfs.sh
+FETCH ?= build/hmh-fetch
+CA_BUNDLE ?= /etc/ssl/certs/ca-certificates.crt
+GO ?= go
+build/hmh-fetch: cmd/hmh-fetch/main.go cmd/hmh-fetch/go.mod
+	mkdir -p build
+	cd cmd/hmh-fetch && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags='-s -w' -o "$(abspath $@)" .
+
+.PHONY: fetch-test
+fetch-test:
+	cd cmd/hmh-fetch && $(GO) test ./...
+
+initramfs: build/hmh-gui gui/cjk16.bin $(FETCH)
+	@echo "Including Downloads with $(FETCH)"
+	BUSYBOX="$(BUSYBOX)" FETCH="$(FETCH)" CA_BUNDLE="$(CA_BUNDLE)" sh scripts/rootfs.sh
 	python3 scripts/check-live.py build/rootfs.cpio.gz
 
 run: initramfs
-	qemu-system-x86_64 -m 256M -nic none -vga std -kernel "$(KERNEL)" -initrd build/rootfs.cpio.gz -append "console=ttyS0 console=tty0 vga=0x317 quiet" -serial stdio
+	qemu-system-x86_64 -m 512M -nic user,model=virtio-net-pci -vga std -kernel "$(KERNEL)" -initrd build/rootfs.cpio.gz -append "console=ttyS0 console=tty0 vga=0x317 quiet" -serial stdio
 
 .PHONY: pixels-test bench
 build/pixels-test: tests/pixels.c gui/pixels.h gui/pixels.c gui/rows_x86.S Makefile build/.graphics
@@ -67,7 +79,12 @@ build/replay: tests/desktop.c $(SRC) $(HEADERS) Makefile build/.graphics
 	mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(PIXEL_FLAGS) -DHMH_HOST -Igui -o $@ $< $(SRC) $(LIBS)
 
-desktop-test: window-test build/replay gui/cjk16.bin build/display-test build/settings-test
+build/downloads-test: tests/downloads.c $(SRC) $(HEADERS) Makefile build/.graphics
+	mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(PIXEL_FLAGS) -DHMH_HOST -Igui -o $@ $< $(filter-out gui/app_downloads.c,$(SRC)) $(LIBS)
+
+desktop-test: window-test build/replay gui/cjk16.bin build/display-test build/settings-test build/downloads-test
+	TZ=UTC ./build/downloads-test
 	TZ=UTC ./build/settings-test 640 480
 	TZ=UTC ./build/settings-test 1024 640
 	TZ=UTC ./build/display-test

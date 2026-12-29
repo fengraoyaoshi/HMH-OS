@@ -1,0 +1,15 @@
+#!/bin/sh
+# Only one DHCP client owns the default route and resolver at a time.
+# Stay in the background and notice adapters plugged in after boot.
+while :; do
+    for dev in /sys/class/net/*; do
+        [ -e "$dev/type" ] || continue
+        [ "$(cat "$dev/type")" = 1 ] || continue
+        [ ! -d "$dev/wireless" ] || continue
+        nic=${dev##*/}
+        ip link set "$nic" up || continue
+        [ "$(cat "$dev/carrier" 2>/dev/null)" = 1 ] || continue
+        udhcpc -f -n -i "$nic" -t 3 -T 2 -s /bin/lease
+    done
+    sleep 3
+done

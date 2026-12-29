@@ -34,14 +34,14 @@ flowchart LR
 
 ## 2. 启动链和信任边界
 
-[打包脚本](../scripts/rootfs.sh) 在临时目录放入静态 BusyBox、桌面程序、字体和启动文件，使用 newc 格式的 cpio 并 gzip 压缩。`make run` 用 QEMU 的 `-kernel` 和 `-initrd` 直接传入内核及归档，跳过安装器和磁盘引导器。
+[打包脚本](../scripts/rootfs.sh) 在临时目录放入静态 BusyBox、桌面程序、下载进程、CA 证书、字体和启动文件，使用 newc 格式的 cpio 并 gzip 压缩。`make run` 用 QEMU 的 `-kernel` 和 `-initrd` 直接传入内核及归档，跳过安装器和磁盘引导器。
 
 1. 内核解开 initramfs，执行 [/init](../system/init)。
 2. BusyBox 安装命令软链接，挂载 devtmpfs、proc、sysfs、tmpfs、devpts。
 3. `exec /bin/busybox init` 保留 PID 1。[/etc/inittab](../system/inittab) 在 tty1 启动桌面，在 ttyS0 提供按回车进入的调试 shell。
 4. 图形程序选显示模式、枚举输入设备、初始化 Canvas 并进入事件循环。
 
-这个预览环境默认无网卡和磁盘。`/data` 只是内存中的目录。GUI 以 root 权限运行。默认镜像仅通过串口输出诊断信息，不启动调试 shell。只在隔离的虚拟机使用，不要把串口转发到公网，也不要挂载重要的可写磁盘。
+默认虚拟机通过 DHCP 配置有线网络，不挂载持久化磁盘。下载管理器按需启动低权限的独立进程，详见[技术说明](downloads.md)。`/data` 只是内存中的目录。GUI 以 root 权限运行。默认镜像仅通过串口输出诊断信息，不启动调试 shell。只在隔离的虚拟机使用，不要把串口转发到公网，也不要挂载重要的可写磁盘。
 
 ## 3. 桌面如何管理应用
 
