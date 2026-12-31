@@ -113,7 +113,7 @@ static void commit_buttons(InputNode *n,unsigned now)
     for(int j=0;j<input_count;j++) if(inputs+j!=n) other|=inputs[j].buttons;
     unsigned changes=(n->buttons^n->next_buttons)&~other;
     n->buttons=n->next_buttons;
-    for(int i=0;i<2;i++) if(changes&(1u<<i))
+    for(int i=0;i<3;i++) if(changes&(1u<<i))
         pointer_event((n->buttons&(1u<<i))?EV_MOUSE_DOWN:EV_MOUSE_UP,i+1,0,now);
 }
 static void input_key(InputNode *n,int code,int value,unsigned now)
@@ -196,7 +196,7 @@ static void input_record(InputNode *n,const struct input_event *ev,unsigned now)
     }
     if(type==EV_SYN && code==SYN_REPORT) input_report(n,now);
     else if(type==EV_KEY) {
-        unsigned bit=(code==BTN_LEFT || (n->touch && code==BTN_TOUCH))?1u:code==BTN_MIDDLE?2u:0;
+        unsigned bit=(code==BTN_LEFT || (n->touch && code==BTN_TOUCH))?1u:code==BTN_MIDDLE?2u:code==BTN_RIGHT?4u:0;
         if(bit) {
             if(v) n->next_buttons|=bit;
             else n->next_buttons&=~bit;

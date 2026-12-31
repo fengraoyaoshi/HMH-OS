@@ -449,7 +449,7 @@ static void about_page(Canvas *c,const Ui *u,const Settings *s)
     int x=u->content_x,y=u->content_y,w=u->content_w;
     int pitch=smaller(50,(u->reboot_btn.y-y-18)/5);
     const char *labels[]={"HMH OS","Kernel","Architecture","Credits","Font"};
-    const char *vals[]={"0.3.2",s->info.kernel,s->info.arch,"HMH OS contributors","Noto Sans SC"};
+    const char *vals[]={"0.3.3",s->info.kernel,s->info.arch,"HMH OS contributors","Noto Sans SC"};
     data_rows(c,x,y,w,pitch,labels,vals,5);
     Button b=u->reboot_btn;
     b.hot=ui_button_hit(&b,s->mx,s->my);

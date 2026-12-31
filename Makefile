@@ -30,7 +30,7 @@ check: preview input-test pixels-test scan-test radio-test
 FETCH ?= build/hmh-fetch
 CA_BUNDLE ?= /etc/ssl/certs/ca-certificates.crt
 GO ?= go
-build/hmh-fetch: cmd/hmh-fetch/main.go cmd/hmh-fetch/go.mod
+build/hmh-fetch: cmd/hmh-fetch/main.go cmd/hmh-fetch/apps_linux.go cmd/hmh-fetch/go.mod
 	mkdir -p build
 	cd cmd/hmh-fetch && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags='-s -w' -o "$(abspath $@)" .
 
@@ -38,9 +38,14 @@ build/hmh-fetch: cmd/hmh-fetch/main.go cmd/hmh-fetch/go.mod
 fetch-test:
 	cd cmd/hmh-fetch && $(GO) test ./...
 
-initramfs: build/hmh-gui gui/cjk16.bin $(FETCH)
+APK_STATIC ?= /sbin/apk.static
+build/hmh-xinput: system/xinput.c gui/gui.h
+	mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Igui -o $@ $< -lXtst -lX11
+
+initramfs: build/hmh-gui gui/cjk16.bin $(FETCH) build/hmh-xinput $(APK_STATIC)
 	@echo "Including Downloads with $(FETCH)"
-	BUSYBOX="$(BUSYBOX)" FETCH="$(FETCH)" CA_BUNDLE="$(CA_BUNDLE)" sh scripts/rootfs.sh
+	BUSYBOX="$(BUSYBOX)" APK_STATIC="$(APK_STATIC)" FETCH="$(FETCH)" CA_BUNDLE="$(CA_BUNDLE)" sh scripts/rootfs.sh
 	python3 scripts/check-live.py build/rootfs.cpio.gz
 
 run: initramfs

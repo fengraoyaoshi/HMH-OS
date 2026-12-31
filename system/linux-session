@@ -1,0 +1,53 @@
+#!/bin/sh
+# Prepare the installed filesystem once per boot. The session itself runs
+# as UID 1000. No package program is executed by this script.
+set -eu
+[ -s /run/hmh-volume ]
+r=/persist/Linux
+[ -x "$r/usr/bin/Xvfb" ]
+[ ! -e /run/linux-ready ] || exit 0
+# apk runs with --no-scripts. Provide the common shell utilities needed by
+# launcher scripts without running package hooks as root.
+for cmd in sh ash basename dirname readlink sed grep awk cat cut uname tr ls which expr mktemp rm cp date wc head touch mkdir pwd id test sleep true printf env find xargs tail sort ln mv ps; do
+    [ -e "$r/bin/$cmd" ] || [ -L "$r/bin/$cmd" ] || ln -s busybox "$r/bin/$cmd"
+done
+mkdir -p "$r"/dev "$r"/proc "$r"/tmp "$r"/run "$r"/home/hmh "$r"/usr/local/bin
+mountpoint -q "$r/tmp" || mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs "$r/tmp"
+mountpoint -q "$r/run" || mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs "$r/run"
+mountpoint -q "$r/dev" || mount -t tmpfs -o mode=0755,nosuid tmpfs "$r/dev"
+mountpoint -q "$r/proc" || mount -t proc -o ro,nosuid,nodev,noexec proc "$r/proc"
+for d in null random urandom zero tty; do
+    touch "$r/dev/$d"
+    mount -o bind "/dev/$d" "$r/dev/$d"
+done
+mkdir -p "$r/dev/pts" "$r/dev/shm" "$r/tmp/.X11-unix" "$r/run/user/1000"
+mount -t devpts -o newinstance,ptmxmode=0666,mode=0620 devpts "$r/dev/pts"
+ln -sf pts/ptmx "$r/dev/ptmx"
+ln -sf /proc/self/fd "$r/dev/fd"
+chmod 1777 "$r/dev/shm" "$r/tmp/.X11-unix"
+chown 1000:1000 "$r/home/hmh" "$r/run/user/1000"
+chmod 700 "$r/home/hmh" "$r/run/user/1000"
+for d in Documents Downloads; do
+    [ ! -L "$r/home/hmh/$d" ] || exit 1
+    mkdir -p "$r/home/hmh/$d"
+    mount -o bind "/data/$d" "$r/home/hmh/$d"
+done
+mount -o remount,bind,ro,nosuid,nodev,noexec "$r/home/hmh/Downloads"
+grep -q '^hmh:' "$r/etc/passwd" || echo 'hmh:x:1000:1000:HMH:/home/hmh:/bin/sh' >>"$r/etc/passwd"
+grep -q '^hmh:' "$r/etc/group" || echo 'hmh:x:1000:' >>"$r/etc/group"
+[ ! -f /etc/resolv.conf ] || cp /etc/resolv.conf "$r/etc/resolv.conf"
+install -m755 /bin/hmh-xinput "$r/run/hmh-xinput"
+# The unprivileged session needs an X core font index for older X clients.
+# Build it under /run so /usr/share/fonts stays owned by the installer.
+cat > "$r/run/hmh-display" <<'EOF'
+#!/bin/sh
+set -eu
+fonts=/run/user/1000/bitmap
+mkdir -p "$fonts"
+ln -sf /usr/share/fonts/misc/* "$fonts/"
+/usr/bin/mkfontdir "$fonts"
+exec /usr/bin/Xvfb :1 -screen 0 1280x768x24 -noreset -nolisten tcp -ac \
+     -fp "$fonts,built-ins" -fbdir /tmp
+EOF
+chmod 755 "$r/run/hmh-display"
+touch /run/linux-ready

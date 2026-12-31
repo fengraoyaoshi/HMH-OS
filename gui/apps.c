@@ -8,6 +8,7 @@
 extern App app_wave;
 #endif
 extern App app_settings;
+extern App app_software;
 extern App app_calendar;
 extern App app_clock;
 extern App app_files;
@@ -28,6 +29,7 @@ void apps_register_all(void)
     g_apps[g_napps++] = &app_files;
     g_apps[g_napps++] = &app_reader;
     g_apps[g_napps++] = &app_downloads;
+    g_apps[g_napps++] = &app_software;
     g_apps[g_napps++] = &app_settings;
 }
 

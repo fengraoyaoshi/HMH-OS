@@ -381,11 +381,10 @@ static unsigned symbol_color(int id,float x,float y,unsigned base)
         if(box_dist(x,y+10,4,21,4)<0 || stroke(ax,y,0,15,16,-1)<4 ||
            (box_dist(x,y-18,30,13,9)<0 && (y>23 || (ax>23 && y>9)))) return white;
         break;
-    case TILE_DATA: /* storage */
-        if(ax<29 && ay<31) {
-            float z=sqrtf(1-x*x/841)*9;
-            if(fabsf(y+21)<z || (y>-17+z && y<-2+z) || (y>3+z && y<21+z)) return white;
-        }
+    case TILE_APPS: /* package library */
+        if(x>0 && y>0) {
+            if(box_dist(x-17,y-17,4,14,4)<0 || box_dist(x-17,y-17,14,4,4)<0) return white;
+        }else if(box_dist(ax-17,ay-17,13,13,6)<0) return white;
         break;
     }
     return base;
@@ -432,7 +431,7 @@ static void tile(int id,int x,int y,int s,int slot)
 #endif
         [TILE_FILES]={0x77eaff,0x1780f8},
         [TILE_READER]={0xffcc63,0xfe651f}, [TILE_MANUAL]={0xcd94ff,0x7030db},
-        [TILE_SETTINGS]={0xb3c6de,0x40546e}, [TILE_DATA]={0x8291ff,0x4331cd},
+        [TILE_SETTINGS]={0xb3c6de,0x40546e}, [TILE_APPS]={0x8291ff,0x4331cd},
         [TILE_DOWNLOADS]={0x4ee5bf,0x007f9d}
     };
     if(s<1 || s>TILE_MAX) return;

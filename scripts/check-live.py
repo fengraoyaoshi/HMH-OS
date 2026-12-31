@@ -26,6 +26,11 @@ def unpack(raw):
 
 files = unpack(gzip.decompress(Path(sys.argv[1]).read_bytes()))
 expected = {'bin/busybox', 'bin/hmh-gui', 'bin/sh', 'etc/inittab', 'init'}
+expected.update({'bin/apk.static', 'bin/hmh-xinput', 'bin/storage', 'bin/linux-session'})
+keys = list(Path('assets/alpine-keys').glob('*.rsa.pub'))
+if not keys or any(files.get('etc/apk/keys/' + p.name) != p.read_bytes() for p in keys):
+    raise SystemExit('Alpine trust keys do not match release inputs')
+expected.update('etc/apk/keys/' + p.name for p in keys)
 expected.update({'bin/hmh-fetch', 'bin/network', 'bin/lease', 'etc/ssl/certs/ca-certificates.crt'})
 if files.get('bin/hmh-fetch', b'')[:6] != b'\x7fELF\x02\x01' or files['bin/hmh-fetch'][18:20] != b'\x3e\0':
     raise SystemExit('Expected Linux x86-64 download worker')

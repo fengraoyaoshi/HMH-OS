@@ -1,3 +1,4 @@
 tty1::once:/bin/hmh-gui
 ::ctrlaltdel:/bin/reboot
 ::shutdown:/bin/sync
+::shutdown:/bin/umount -a -r

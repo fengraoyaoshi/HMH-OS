@@ -144,6 +144,8 @@ struct App {
 #define MAX_APPS 8
 extern App *g_apps[MAX_APPS];
 extern int g_napps;
+void software_pump(unsigned now);
+int software_interactive(void);
 void downloads_pump(unsigned now);
 unsigned downloads_generation(void);
 void apps_register_all(void);      /* implemented in apps.c */

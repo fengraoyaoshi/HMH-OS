@@ -140,6 +140,7 @@ static int browser_client(const App *a)
 unsigned gui_tick_period(unsigned frame_ms)
 {
     if(gui_fast_tick()) return frame_ms;
+    if(software_interactive()) return 33;
     for(int i=0;i<nwindows;i++) {
         App *a=windows[i].app;
         if(a!=g_active && browser_client(a) && (strcmp(a->id,"wave") || wave_busy()))

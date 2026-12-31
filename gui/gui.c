@@ -1393,7 +1393,7 @@ static void draw_window(void)
 
     /* The window occludes the wallpaper. Cache the blur, and only shade
        the visible perimeter for high throughput web content. */
-    int prefs=!strcmp(g_active->id,"settings") || !strcmp(g_active->id,"downloads");
+    int prefs=!strcmp(g_active->id,"settings") || !strcmp(g_active->id,"downloads") || !strcmp(g_active->id,"apps");
     int web=gui_web_active() || prefs;
     if(web) {
         lens(g_win_x-2,g_win_y-2,g_win_w+4,TITLEBAR_H+8,15,1);
@@ -1550,11 +1550,12 @@ void gui_event(const Event *e)
 
     }
     case EV_MOUSE_DOWN:
-        /* Middle clicks only belong to Wave links. Keep desktop controls,
+        /* Additional buttons go only to Linux clients and Wave links. Keep desktop controls,
          * the dock and other apps on their original left-button path. */
-        if(e->button==2) {
+        if(e->button>=2) {
             if(g_fullscreen && dock_target(e->y)) return;
-            if(!g_power_menu && g_active && !strcmp(g_active->id,"wave") &&
+            if(!g_power_menu && g_active && (software_interactive() ||
+               (e->button==2 && !strcmp(g_active->id,"wave"))) &&
                g_active->event && e->x>=client_x() && e->x<client_x()+wm_client_width() &&
                e->y>=client_y() && e->y<client_y()+wm_client_height()) {
                 Event ce=*e;
@@ -1690,7 +1691,7 @@ void gui_event(const Event *e)
         break;
 
     case EV_MOUSE_UP:
-        if(e->button==2) return;
+        if(e->button>=2 && !software_interactive()) return;
         g_mouse_down = 0;
         if (g_active) {
             Event ce = *e;
@@ -1735,6 +1736,7 @@ void gui_event(const Event *e)
         break;
 
     case EV_TICK:
+        software_pump(e->now_ms);
         downloads_pump(e->now_ms);
         tick_background(e->now_ms);
         if (g_active && g_active->tick) g_active->tick(g_active, e->now_ms);

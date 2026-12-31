@@ -1,4 +1,4 @@
-HMH OS 0.3.2   /   Live desktop
+HMH OS 0.3.3   /   Live desktop
 
 Double-click an icon, or click its Dock button.
 Drag a window by its title. Double-click the title to maximize it.
@@ -10,15 +10,31 @@ Esc leaves fullscreen. F8 switches on keyboard mouse controls.
 Open Downloads from the Dock. Type a file URL, then press Enter.
 Click a transfer to edit its link. Pause, resume or retry in the list.
 Ctrl+L selects the link. Ctrl+O opens /data/Downloads.
-Downloads continue when the window closes. Files are cleared on reboot.
+A completed Alpine Linux .apk offers Install. Other files never launch
+automatically. Completed downloads survive a reboot on an HMH data disk.
 Wired Ethernet uses DHCP. The optional Windows launcher sends long URLs.
-[Get release checksums](https://github.com/fengraoyaoshi/HMH-OS/releases/download/v0.3.2/SHA256SUMS)
+[Get release checksums](https://github.com/fengraoyaoshi/HMH-OS/releases/download/v0.3.3/SHA256SUMS)
 
 Auto keeps a 2560x1440 panel at full resolution. For one-to-one pixels,
 choose Native in Settings / Display. Panel reports the output size.
 
-This live session uses RAM. Changes disappear at shutdown.
-No disk is mounted automatically. The live image includes no browser.
+Open Apps to install LibreOffice Writer, Calc or Impress. Choose Install,
+wait for the package checks and then choose Open. F2 lets you enter an
+Alpine 3.22 x86_64 package name. Internet access is needed on first use.
+The .apk files here are Alpine packages. Android, DEB and RPM are unsupported.
+
+Save documents in /home/hmh/Documents. Files opens this same folder as
+/data/Documents. Close the document after saving. Press Ctrl+F12 to return
+to Apps, or choose Resume to return to Linux. Restart before uninstalling
+a package if the Linux display has started. Use Power to shut down cleanly.
+
+The Windows launcher keeps a separate disk for your files and installed
+apps. Look for Saved on disk in Apps. A Live session uses RAM and loses
+changes at shutdown. Choose Live only in the boot menu to ignore data disks.
+A dedicated ext4 volume needs the HMH_DATA label and HMH-DATA-V1 marker.
+Details at github.com/fengraoyaoshi/HMH-OS/blob/main/docs/apps.md
+
+The live image includes no browser.
 The optional Wave project is at github.com/fengraoyaoshi/HMH-Wave.
 
 This software is based in part on the work of the Independent JPEG Group.

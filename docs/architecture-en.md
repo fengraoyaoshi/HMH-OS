@@ -28,7 +28,7 @@ To boot the desktop, build on x86-64 Linux with static libjpeg, Python 3, cpio a
 make run BUSYBOX=/path/to/static-busybox KERNEL=/path/to/bzImage
 ```
 
-The [packaging script](../scripts/rootfs.sh) assembles a newc archive. [PID 1](../system/init) mounts the virtual filesystems and executes BusyBox init. The default VM has no persistent disk. BusyBox starts wired DHCP in the background. The desktop runs as root and logs diagnostics to the serial console without starting a login shell. [Downloads](downloads.md) launches a separate unprivileged worker only when needed. Keep it isolated. All guest files are volatile.
+The [packaging script](../scripts/rootfs.sh) assembles a newc archive. [PID 1](../system/init) mounts the virtual filesystems and executes BusyBox init. The Windows launcher attaches a dedicated data disk. The bare ISO can run without one. BusyBox starts wired DHCP in the background. The desktop runs as root and logs diagnostics to the serial console without starting a login shell. [Downloads](downloads.md) launches a separate unprivileged worker only when needed. The [storage probe](../system/storage) mounts a marked ext4 volume for apps and user data. Without one, user files are volatile. See the [package and X11 paths](apps.md#data-layout-and-execution).
 
 ## Follow a click on Clock
 
@@ -41,7 +41,7 @@ The [packaging script](../scripts/rootfs.sh) assembles a newc archive. [PID 1](.
 
 ## The callback boundary
 
-The [App structure](../gui/gui.h) defines five callbacks and an opaque state pointer. [apps.c](../gui/apps.c) registers six applications. Two extra desktop icons pass paths to existing applications. Data opens Files at `/data`, and Manual passes `/usr/share/hmh/manual.txt` to Reader. The latter file is absent from the minimal guest.
+The [App structure](../gui/gui.h) defines five callbacks and an opaque state pointer. [apps.c](../gui/apps.c) registers seven applications. Files opens `/data/Documents` and Manual passes `/usr/share/hmh/manual.txt` to Reader. Apps hosts both the package library and the on-demand Linux desktop.
 
 | Callback | Responsibility |
 | --- | --- |

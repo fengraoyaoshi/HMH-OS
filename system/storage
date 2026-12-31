@@ -1,0 +1,46 @@
+#!/bin/sh
+# Only an explicitly prepared volume can back the session. Never format,
+# repartition or replay a journal while probing a candidate.
+set -eu
+case " $(cat /proc/cmdline) " in *" hmh.live=1 "*) exit 1;; esac
+mkdir -p /persist
+# USB storage probes asynchronously. Give the USB bus time to enumerate
+# before a fast internal disk can win the first scan by itself.
+if [ -d /sys/bus/usb/devices/usb1 ]; then sleep 1.8; fi
+found=
+for attempt in 1 2 3 4 5; do
+    found=
+    for dev in /dev/vd* /dev/sd* /dev/nvme*n* /dev/mmcblk[0-9]*; do
+        [ -b "$dev" ] || continue
+        case "$(blkid "$dev" 2>/dev/null)" in
+            *'LABEL="HMH_DATA"'*'TYPE="ext4"'*) ;;
+            *) continue ;;
+        esac
+        mount -t ext4 -o ro,noload,nodev,nosuid,noexec "$dev" /persist || continue
+        ok=
+        if [ -f /persist/HMH-DATA-V1 ] && [ ! -L /persist/HMH-DATA-V1 ] &&
+           [ "$(head -c 32 /persist/HMH-DATA-V1)" = "HMH OS data v1" ]; then ok=yes; fi
+        umount /persist || exit 1
+        [ -n "$ok" ] || continue
+        if [ -n "$found" ]; then echo "storage: multiple HMH volumes, using RAM"; exit 1; fi
+        found=$dev
+    done
+    [ -z "$found" ] || break
+    sleep 0.4
+done
+[ -n "$found" ] || exit 1
+mount -t ext4 -o rw,nodev,nosuid,noatime "$found" /persist
+trap 'umount /data 2>/dev/null || true; umount /persist 2>/dev/null || true' EXIT
+for name in User User/Downloads User/Documents User/hmh User/docs Linux cache apps; do
+    [ ! -L "/persist/$name" ] || exit 1
+    mkdir -p "/persist/$name"
+done
+mount -o bind /persist/User /data
+mount -o remount,bind,nodev,nosuid,noexec /data
+chown 65534:65534 /data/Downloads
+chmod 755 /data/Downloads
+chown 1000:1000 /data/Documents
+chmod 755 /data/Documents
+echo "$found" > /run/hmh-volume
+trap - EXIT
+echo "storage: persistent $found"

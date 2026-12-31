@@ -5,15 +5,26 @@ mount -t devtmpfs devtmpfs /dev
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t tmpfs tmpfs /tmp
-mkdir -p /dev/pts /data/hmh /data/docs /run /var/log
+mkdir -p /dev/pts /data /run /var/log
 mount -t devpts devpts /dev/pts
 ip link set lo up 2>/dev/null
-# Downloads share a bounded, non-executable tmpfs with their partial files.
-cap=$(awk '/^MemAvailable:/ { n=int($2/3072); print (n>512?512:n) }' /proc/meminfo)
-mkdir -p /data/Downloads
-if [ "${cap:-0}" -gt 0 ] && mount -t tmpfs -o "size=${cap}m,uid=65534,gid=65534,mode=0755,noexec,nodev,nosuid" tmpfs /data/Downloads; then
-    mkdir -m 700 /data/Downloads/.partial
-    chown 65534:65534 /data/Downloads/.partial
-fi
 /bin/network >/dev/null 2>&1 &
+if ! /bin/storage >/run/storage.log 2>&1; then
+    echo "storage: live session" >>/run/storage.log
+    mkdir -p /data/Downloads /data/Documents /data/hmh /data/docs
+    cap=$(awk '/^MemAvailable:/ { n=int($2/3072); print (n>512?512:n) }' /proc/meminfo)
+    [ "${cap:-0}" -gt 0 ] && mount -t tmpfs -o "size=${cap}m,uid=65534,gid=65534,mode=0755,noexec,nodev,nosuid" tmpfs /data/Downloads
+fi
+# Job numbers begin at one on each boot. Give every session fresh staging
+# names so that partial files from other URLs can never be resumed by mistake.
+if [ ! -L /data/Downloads/.partial ]; then
+    mkdir -p /data/Downloads/.partial
+    chmod 700 /data/Downloads/.partial
+    chown 65534:65534 /data/Downloads/.partial
+    for p in /data/Downloads/.partial/*.part /data/Downloads/.partial/*.meta; do
+        n=${p##*/}; case "${n%.*}" in ''|*[!0-9]*) continue;; esac
+        rm -f "$p"
+    done
+fi
+cat /run/storage.log >/dev/ttyS0 2>/dev/null
 exec /bin/busybox init

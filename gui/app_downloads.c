@@ -20,7 +20,7 @@
 #define DEST "/data/Downloads"
 #define CAPACITY 16
 #define ADDRESS 2048
-#define SAMPLE "https://github.com/fengraoyaoshi/HMH-OS/releases/download/v0.3.2/SHA256SUMS"
+#define SAMPLE "https://github.com/fengraoyaoshi/HMH-OS/releases/download/v0.3.3/SHA256SUMS"
 
 enum Stage { QUEUED, START, RUNNING, AGAIN, STOPPING, PAUSED, FAILED, DONE };
 typedef struct {
@@ -110,6 +110,7 @@ static void start(Transfer *t)
     check_disk();
     if(dm.capacity<=0)goto failed;
     long long cap=dm.available+(!stat(path,&st)?st.st_size:0);
+    if(cap>(512LL<<20))cap=512LL<<20;
     snprintf(limit,sizeof limit,"%lld",cap);
     if(pipe2(input,O_CLOEXEC)<0)goto failed;
     if(pipe2(output,O_CLOEXEC)<0){close(input[0]);close(input[1]);goto failed;}
@@ -217,6 +218,11 @@ static void remove_item(int i)
     memmove(dm.rows+i,dm.rows+i+1,(dm.count-i)*sizeof *t);
     dm.selected=min_i(i,dm.count-1);dm.confirm=-1;
 }
+static int installable(const Transfer *t)
+{
+    const char *dot=strrchr(t->name,'.');
+    return dot && !strcmp(dot,".apk");
+}
 static void control(int i)
 {
     Transfer *t=dm.rows+i;
@@ -229,7 +235,13 @@ static void control(int i)
         break;
     case QUEUED:t->stage=PAUSED;break;
     case FAILED:case PAUSED:t->stage=QUEUED;break;
-    case DONE:wm_open_arg("files",DEST);break;
+    case DONE:
+        if(installable(t)){
+            char path[176];
+            snprintf(path,sizeof path,"install:" DEST "/%s",t->name);
+            wm_open_arg("apps",path);
+        }else wm_open_arg("files",DEST);
+        break;
     default:break;
     }
 }
@@ -470,7 +482,7 @@ static void draw_row(Canvas *c,Layout *v,int i)
         int chunk=max_i(4,width/4);
         rect_round(c,left+(int)((t->bytes/1024)%max_i(1,width-chunk)),by,chunk,5,2,accent());
     }
-    const char *p=t->stage==DONE?L("Folder","文件夹"):t->stage==PAUSED?L("Resume","继续"):
+    const char *p=t->stage==DONE?(installable(t)?L("Install","安装"):L("Folder","文件夹")):t->stage==PAUSED?L("Resume","继续"):
                   t->stage==FAILED?L("Retry","重试"):t->stage==STOPPING?"...":L("Pause","暂停");
     pill(c,primary,p,t->stage==FAILED || t->stage==PAUSED);
     int can_remove=t->stage==DONE || t->stage==FAILED || t->stage==PAUSED || t->stage==QUEUED;
@@ -539,6 +551,9 @@ static void draw(App *a,Canvas *c)
         label(c,x,v.h-(small?17:26),128,info,muted(),small?12:14,0,0);
     }
     const char *note=w<500?L("Cleared on reboot","重启后清空"):L("Live session   /   Files disappear on restart","临时存储   /   重启后文件会消失");
+#ifndef HMH_HOST
+    if(!access("/run/hmh-volume",R_OK))note=L("Saved on disk","已启用持久化");
+#endif
     int sz=small?12:14,space=ui_measure(note,sz,0);
     label(c,x+w-space,v.h-(small?17:26),space,note,muted(),sz,0,0);
 }

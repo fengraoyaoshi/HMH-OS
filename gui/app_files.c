@@ -1795,6 +1795,20 @@ static void open_selected(App *a)
     if (s->ent[s->sel].kind == 'd') {
         path_join(path, sizeof path, s->cwd, s->ent[s->sel].name);
         nav_to(a, path, 1);
+    } else if ((!strcmp(s->cwd,"/data/Documents") || !strncmp(s->cwd,"/data/Documents/",16) ||
+                !strcmp(s->cwd,"/data/Downloads") || !strncmp(s->cwd,"/data/Downloads/",16)) &&
+               (name_ends_with_ci(s->ent[s->sel].name,".odt") ||
+                name_ends_with_ci(s->ent[s->sel].name,".docx") ||
+                name_ends_with_ci(s->ent[s->sel].name,".doc") ||
+                name_ends_with_ci(s->ent[s->sel].name,".ods") ||
+                name_ends_with_ci(s->ent[s->sel].name,".xlsx") ||
+                name_ends_with_ci(s->ent[s->sel].name,".xls") ||
+                name_ends_with_ci(s->ent[s->sel].name,".odp") ||
+                name_ends_with_ci(s->ent[s->sel].name,".pptx") ||
+                name_ends_with_ci(s->ent[s->sel].name,".ppt") ||
+                (!strcmp(s->cwd,"/data/Downloads") && name_ends_with_ci(s->ent[s->sel].name,".apk")))) {
+        path_join(path, sizeof path, s->cwd, s->ent[s->sel].name);
+        wm_open_arg("apps",path);
     } else if (name_ends_with_ci(s->ent[s->sel].name, ".md") ||
                name_ends_with_ci(s->ent[s->sel].name, ".markdown")) {
         /* markdown goes to the dedicated Reader app */
@@ -2771,7 +2785,7 @@ static int init(App *a)
     if (arg && arg[0] == '/')
         str_copy(start, sizeof start, arg);
     else
-        str_copy(start, sizeof start, "/");
+        str_copy(start, sizeof start, "/data/Documents");
     if (arg && arg[0] == '/')
         str_copy(s->launch_seen, sizeof s->launch_seen, arg);
     else

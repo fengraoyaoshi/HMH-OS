@@ -63,6 +63,19 @@ int main(void) {
     assert(dm.count==CAPACITY && dm.confirm==0);
     click(action(&v,0,1));
     assert(dm.count==CAPACITY-1 && dm.rows[0].id==2);
+    assert(!installable(dm.rows));
+    status_line(dm.rows,"D 2000 xcalc-1.1.2-r0.apk");
+    assert(installable(dm.rows));
+    control(0);
+    assert(!strcmp(wm_active_id(),"apps"));
+    assert(!strcmp(wm_launch_arg(),"install:/data/Downloads/xcalc-1.1.2-r0.apk"));
+    for(int i=0;i<3;i++){
+        int w[]={640,1024,2560},h[]={480,640,1440};
+        canvas_init(&screen,px,w[i],h[i]);gui_resize(&screen);
+        set_lang(i==1?LANG_ZH:LANG_EN);
+        gui_frame(3500+i*400);
+    }
+    puts("PASS: explicit APK handoff and responsive Apps layout");
     puts("PASS: link editor, queue, pause/retry, size limits, confirm delete and compact layout");
     free(px);
     return 0;

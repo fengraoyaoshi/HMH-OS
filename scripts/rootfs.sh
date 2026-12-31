@@ -1,5 +1,5 @@
 #!/bin/sh
-# Volatile live desktop. Never import an existing root filesystem.
+# Bootable desktop with optional persistent storage. Never import an existing root filesystem.
 set -eu
 : "${BUSYBOX:?Specify an x86-64 static BusyBox with init and shell}"
 root=$(mktemp -d)
@@ -13,7 +13,10 @@ ln -s busybox "$root/bin/sh"
 install -m755 build/hmh-gui "$root/bin/"
 strip "$root/bin/hmh-gui"
 install -m755 "$FETCH" "$root/bin/hmh-fetch"
-install -m755 system/network system/lease "$root/bin/"
+install -m755 system/network system/lease system/storage system/linux-session build/hmh-xinput "$root/bin/"
+install -m755 "$APK_STATIC" "$root/bin/apk.static"
+mkdir -p "$root/etc/apk/keys"
+install -m644 assets/alpine-keys/*.rsa.pub "$root/etc/apk/keys/"
 mkdir -p "$root/etc/ssl/certs"
 install -m644 "$CA_BUNDLE" "$root/etc/ssl/certs/ca-certificates.crt"
 install -m755 system/init "$root/init"

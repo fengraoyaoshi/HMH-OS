@@ -1166,7 +1166,7 @@ int main(int argc, char **argv)
     }
 
     /* stop fbcon from drawing over us (best effort) */
-    int tty = open("/dev/tty0", O_RDWR);
+    int tty = open("/dev/tty0", O_RDWR | O_CLOEXEC);
     if (tty >= 0) ioctl(tty, KDSETMODE, KD_GRAPHICS);
 
     /* Prefer KMS page flips; the fbdev path stays as the fallback. */
@@ -1180,7 +1180,7 @@ int main(int argc, char **argv)
 
     int fbfd = -1;
     if (!g_drm_active) {
-        fbfd = open("/dev/fb0", O_RDWR);
+        fbfd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
         if (fbfd < 0) {
             fprintf(stderr, "hmh-gui: no /dev/fb0 (boot with UEFI or a framebuffer console)\n");
             if (tty >= 0) ioctl(tty, KDSETMODE, KD_TEXT);

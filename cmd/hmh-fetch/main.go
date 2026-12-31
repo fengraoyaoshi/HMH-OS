@@ -1,4 +1,5 @@
-// hmh-fetch is a short-lived, unprivileged HTTP client for Downloads.
+// This entry point is the unprivileged HTTP client for Downloads.
+// A separate Linux-only subcommand handles explicit package operations.
 // The URL arrives on stdin. Only bounded, printable records go to the UI.
 package main
 
@@ -188,7 +189,7 @@ func (j *job) attempt(ctx context.Context, cl *http.Client) failure {
 	if err != nil {
 		return failure{"url", false}
 	}
-	req.Header.Set("User-Agent", "HMH-Downloads/0.3.2")
+	req.Header.Set("User-Agent", "HMH-Downloads/0.3.3")
 	req.Header.Set("Accept-Encoding", "identity")
 	if offset > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
