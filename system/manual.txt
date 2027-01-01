@@ -1,4 +1,4 @@
-HMH OS 0.3.3   /   Live desktop
+HMH OS 0.3.4   /   Live desktop
 
 Double-click an icon, or click its Dock button.
 Drag a window by its title. Double-click the title to maximize it.
@@ -13,20 +13,26 @@ Ctrl+L selects the link. Ctrl+O opens /data/Downloads.
 A completed Alpine Linux .apk offers Install. Other files never launch
 automatically. Completed downloads survive a reboot on an HMH data disk.
 Wired Ethernet uses DHCP. The optional Windows launcher sends long URLs.
-[Get release checksums](https://github.com/fengraoyaoshi/HMH-OS/releases/download/v0.3.3/SHA256SUMS)
+[Get release checksums](https://github.com/fengraoyaoshi/HMH-OS/releases/download/v0.3.4/SHA256SUMS)
 
 Auto keeps a 2560x1440 panel at full resolution. For one-to-one pixels,
 choose Native in Settings / Display. Panel reports the output size.
 
 Open Apps to install LibreOffice Writer, Calc or Impress. Choose Install,
-wait for the package checks and then choose Open. F2 lets you enter an
-Alpine 3.22 x86_64 package name. Internet access is needed on first use.
+wait for the package checks and then choose Open. Press F2 to type a package
+name or English keyword. Enter searches Alpine 3.22 x86_64. Ctrl+Enter
+installs an exact name. Internet access is needed on first use.
+Ctrl+1 opens Discover, Ctrl+2 Installed and Ctrl+3 Results.
+Cancel stops a download before the installation commits. F5 retries.
+Clear cache removes installer archives. Your downloads and documents stay.
 The .apk files here are Alpine packages. Android, DEB and RPM are unsupported.
 
 Save documents in /home/hmh/Documents. Files opens this same folder as
 /data/Documents. Close the document after saving. Press Ctrl+F12 to return
-to Apps, or choose Resume to return to Linux. Restart before uninstalling
-a package if the Linux display has started. Use Power to shut down cleanly.
+to Apps, or choose Resume to return to Linux. Ctrl+F9 switches Linux
+windows and restores minimized ones. Ctrl+F10 toggles maximization.
+Before removing an app, save your work, choose End session and confirm.
+This closes all Linux programs. Use Power to shut down cleanly.
 
 The Windows launcher keeps a separate disk for your files and installed
 apps. Look for Saved on disk in Apps. A Live session uses RAM and loses

@@ -1,11 +1,11 @@
-# Rebuild the 0.3.3 live ISO
+# Rebuild the 0.3.4 live ISO
 
-Download the [release assets](https://github.com/fengraoyaoshi/HMH-OS/releases/tag/v0.3.3). The file named `HMH-OS-0.3.3-sources.tar.gz` includes the OS checkout at the release tag, the Linux and BusyBox archives, GRUB packaging sources, the JPEG library, musl and the apk-tools, OpenSSL and zlib source inputs used for the package installer. GitHub's automatic source links include only the OS checkout. Verify the downloads in an empty directory.
+Download the [release assets](https://github.com/fengraoyaoshi/HMH-OS/releases/tag/v0.3.4). The file named `HMH-OS-0.3.4-sources.tar.gz` includes the OS checkout at the release tag, the Linux and BusyBox archives, GRUB packaging sources, the JPEG library, musl and the apk-tools, OpenSSL and zlib source inputs used for the package installer. GitHub's automatic source links include only the OS checkout. Verify the downloads in an empty directory.
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-tar xzf HMH-OS-0.3.3-sources.tar.gz
-cd HMH-OS-0.3.3-sources
+tar xzf HMH-OS-0.3.4-sources.tar.gz
+cd HMH-OS-0.3.4-sources
 root=$PWD
 ```
 
@@ -74,12 +74,14 @@ qemu-img convert -f raw -O qcow2 volume.img HMH-Data.qcow2
 qemu-img check HMH-Data.qcow2
 qemu-img compare -f raw -F qcow2 volume.img HMH-Data.qcow2
 gzip -n -c HMH-Data.qcow2 > HMH-Data.qcow2.gz
-gzip -n -c volume.img > HMH-OS-0.3.3-blank-ext4.img.gz
+gzip -n -c volume.img > HMH-OS-0.3.4-blank-ext4.img.gz
 ```
 
 The launcher expects the compressed QCOW2 in `assets/storage/HMH-Data.qcow2.gz`. No guest home directory with installed apps belongs in a release.
 
 ## Release tests
+
+For 0.3.4 we attached the same VirtIO disk to successive QEMU guests under WHPX. We created an ODT in Writer under 0.3.3, added Calc under 0.3.4, saved a spreadsheet with a SUM formula and cleared 466.7 MiB of package archives. Without a network adapter, we searched the cached catalog and reopened both documents. The spreadsheet still displayed 467. Separate tests covered cancelling and retrying a Writer install, handing a signed xcalc download to Apps, switching between Mousepad and AbiWord, and ending a session before removal. These tests used virtual hardware.
 
 The 0.3.3 checks used QEMU with WHPX. A fresh data disk extracted by the Windows launcher was attached over VirtIO. A real installation of Writer downloaded 310 packages including dependencies. We saved an ODT and opened a saved file from Files with networking disabled. A completed xcalc APK was installed through Downloads, launched from an emulated USB disk offline and removed on a later boot. Ordinary text renamed to .apk was rejected. The Live only entry ignored a marked disk. The USB image also booted with x86-64 UEFI and a second, raw USB data device. These are VM tests. We did not overwrite physical drives.
 

@@ -30,7 +30,7 @@ check: preview input-test pixels-test scan-test radio-test
 FETCH ?= build/hmh-fetch
 CA_BUNDLE ?= /etc/ssl/certs/ca-certificates.crt
 GO ?= go
-build/hmh-fetch: cmd/hmh-fetch/main.go cmd/hmh-fetch/apps_linux.go cmd/hmh-fetch/go.mod
+build/hmh-fetch: cmd/hmh-fetch/main.go cmd/hmh-fetch/apps_linux.go cmd/hmh-fetch/catalog_linux.go cmd/hmh-fetch/cache_linux.go cmd/hmh-fetch/go.mod
 	mkdir -p build
 	cd cmd/hmh-fetch && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags='-s -w' -o "$(abspath $@)" .
 
@@ -88,7 +88,17 @@ build/downloads-test: tests/downloads.c $(SRC) $(HEADERS) Makefile build/.graphi
 	mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(PIXEL_FLAGS) -DHMH_HOST -Igui -o $@ $< $(filter-out gui/app_downloads.c,$(SRC)) $(LIBS)
 
-desktop-test: window-test build/replay gui/cjk16.bin build/display-test build/settings-test build/downloads-test
+build/software-test: tests/software.c $(SRC) $(HEADERS) Makefile build/.graphics
+	mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(PIXEL_FLAGS) -DHMH_HOST -Igui -o $@ $< $(filter-out gui/app_software.c,$(SRC)) $(LIBS)
+
+build/launcher-test: tests/linux_launcher.c gui/linux_launcher.inc Makefile
+	mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -Igui -o $@ $<
+
+desktop-test: window-test build/replay gui/cjk16.bin build/display-test build/settings-test build/downloads-test build/software-test build/launcher-test
+	TZ=UTC ./build/software-test
+	./build/launcher-test
 	TZ=UTC ./build/downloads-test
 	TZ=UTC ./build/settings-test 640 480
 	TZ=UTC ./build/settings-test 1024 640

@@ -6,6 +6,14 @@ set -eu
 r=/persist/Linux
 [ -x "$r/usr/bin/Xvfb" ]
 [ ! -e /run/linux-ready ] || exit 0
+# Keep the session's descendants together, including shell jobs that call
+# setsid(). Only the root desktop outside the chroot can manage this group.
+# Older kernels still run apps and require a reboot before uninstalling.
+cg=/run/hmh-cgroup
+mkdir -p "$cg"
+if mountpoint -q "$cg" || mount -t cgroup2 -o nosuid,nodev,noexec none "$cg"; then
+    mkdir -p "$cg/session" || echo "No cgroup for the Linux desktop" >&2
+fi
 # apk runs with --no-scripts. Provide the common shell utilities needed by
 # launcher scripts without running package hooks as root.
 for cmd in sh ash basename dirname readlink sed grep awk cat cut uname tr ls which expr mktemp rm cp date wc head touch mkdir pwd id test sleep true printf env find xargs tail sort ln mv ps; do
@@ -17,11 +25,12 @@ mountpoint -q "$r/run" || mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs "$r/run
 mountpoint -q "$r/dev" || mount -t tmpfs -o mode=0755,nosuid tmpfs "$r/dev"
 mountpoint -q "$r/proc" || mount -t proc -o ro,nosuid,nodev,noexec proc "$r/proc"
 for d in null random urandom zero tty; do
+    mountpoint -q "$r/dev/$d" && continue
     touch "$r/dev/$d"
     mount -o bind "/dev/$d" "$r/dev/$d"
 done
 mkdir -p "$r/dev/pts" "$r/dev/shm" "$r/tmp/.X11-unix" "$r/run/user/1000"
-mount -t devpts -o newinstance,ptmxmode=0666,mode=0620 devpts "$r/dev/pts"
+mountpoint -q "$r/dev/pts" || mount -t devpts -o newinstance,ptmxmode=0666,mode=0620 devpts "$r/dev/pts"
 ln -sf pts/ptmx "$r/dev/ptmx"
 ln -sf /proc/self/fd "$r/dev/fd"
 chmod 1777 "$r/dev/shm" "$r/tmp/.X11-unix"
@@ -30,7 +39,7 @@ chmod 700 "$r/home/hmh" "$r/run/user/1000"
 for d in Documents Downloads; do
     [ ! -L "$r/home/hmh/$d" ] || exit 1
     mkdir -p "$r/home/hmh/$d"
-    mount -o bind "/data/$d" "$r/home/hmh/$d"
+    mountpoint -q "$r/home/hmh/$d" || mount -o bind "/data/$d" "$r/home/hmh/$d"
 done
 mount -o remount,bind,ro,nosuid,nodev,noexec "$r/home/hmh/Downloads"
 grep -q '^hmh:' "$r/etc/passwd" || echo 'hmh:x:1000:1000:HMH:/home/hmh:/bin/sh' >>"$r/etc/passwd"
@@ -42,6 +51,9 @@ install -m755 /bin/hmh-xinput "$r/run/hmh-xinput"
 cat > "$r/run/hmh-display" <<'EOF'
 #!/bin/sh
 set -eu
+# The previous group is empty before a new display starts. Remove stale
+# files left by an unclean server exit with the desktop user's privileges.
+rm -f /tmp/.X1-lock /tmp/.X11-unix/X1 /tmp/Xvfb_screen0
 fonts=/run/user/1000/bitmap
 mkdir -p "$fonts"
 ln -sf /usr/share/fonts/misc/* "$fonts/"
@@ -49,5 +61,30 @@ ln -sf /usr/share/fonts/misc/* "$fonts/"
 exec /usr/bin/Xvfb :1 -screen 0 1280x768x24 -noreset -nolisten tcp -ac \
      -fp "$fonts,built-ins" -fbdir /tmp
 EOF
-chmod 755 "$r/run/hmh-display"
+# GTK applications normally rely on package hooks for their schema, image
+# and MIME databases. Build these as the desktop user in volatile storage.
+# Refresh after a new package is installed in an already running session.
+cat > "$r/run/hmh-open" <<'EOF'
+#!/bin/sh
+tmp=/run/user/1000
+export XDG_DATA_DIRS="$tmp/data:/usr/local/share:/usr/share"
+db=/lib/apk/db/installed
+if [ ! -f "$tmp/indexed" ] || [ "$db" -nt "$tmp/indexed" ]; then
+    mkdir -p "$tmp/schemas" "$tmp/data/mime"
+    if [ -x /usr/bin/glib-compile-schemas ] && [ -d /usr/share/glib-2.0/schemas ]; then
+        /usr/bin/glib-compile-schemas --targetdir="$tmp/schemas" /usr/share/glib-2.0/schemas
+    fi
+    if [ -x /usr/bin/gdk-pixbuf-query-loaders ]; then
+        /usr/bin/gdk-pixbuf-query-loaders >"$tmp/pixbuf.tmp" && mv "$tmp/pixbuf.tmp" "$tmp/pixbuf.cache"
+    fi
+    if [ -x /usr/bin/update-mime-database ] && [ -d /usr/share/mime/packages ]; then
+        [ -L "$tmp/data/mime/packages" ] || ln -s /usr/share/mime/packages "$tmp/data/mime/packages"
+        PKGSYSTEM_ENABLE_FSYNC=0 /usr/bin/update-mime-database "$tmp/data/mime"
+    fi
+    touch "$tmp/indexed"
+fi
+[ ! -s "$tmp/pixbuf.cache" ] || export GDK_PIXBUF_MODULE_FILE="$tmp/pixbuf.cache"
+exec "$@"
+EOF
+chmod 755 "$r/run/hmh-display" "$r/run/hmh-open"
 touch /run/linux-ready

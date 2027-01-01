@@ -2,6 +2,7 @@
  * survives hiding Apps. No X client has access to the HMH framebuffer. */
 #ifndef HMH_HOST
 #define LINUX_ROOT "/persist/Linux"
+#define SESSION_GROUP "/run/hmh-cgroup/session"
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -15,11 +16,21 @@
 #include <unistd.h>
 #include <signal.h>
 #include <errno.h>
+#include "linux_launcher.inc"
 static pid_t installer,setup_pid,server,wm_pid,bridge,clients[24];
 static int channel=-1, screenfd=-1, queued_launch;
-static unsigned last_tick,started_at;
+static int grouped,stopping,restart_required;
+static unsigned last_tick,started_at,stop_at,last_change,last_read;
 static char launch_name[80],document[256];
 static unsigned *shadow;
+static struct PackageRequest {
+    char op[8],target[sizeof st.file],error[sizeof st.phase];
+} request;
+
+static int session_active(void)
+{
+    return server || setup_pid || queued_launch || stopping || restart_required;
+}
 
 static void log_output(void)
 {
@@ -32,9 +43,8 @@ static void load_library(void)
     for(int i=0;i<FIXED;i++)entries[i].version[0]=0;
     st.n=FIXED;
     FILE *fp=fopen("/persist/apps/installed","r");
-    if(!fp)return;
     char name[72],ver[80];
-    while(fscanf(fp,"%71s %79s",name,ver)==2){
+    while(fp && fscanf(fp,"%71s %79s",name,ver)==2){
         if(!valid_name(name))continue;
         int i=find_entry(name);
         if(i<0){
@@ -45,15 +55,24 @@ static void load_library(void)
         }
         snprintf(entries[i].version,sizeof entries[i].version,"%s",ver);
     }
-    fclose(fp);
-    if(st.selected>=st.n)st.selected=st.n-1;
+    if(fp)fclose(fp);
+    /* Search rows live beyond the registry range and stay selected across
+     * a failed installation or a reopen of the Apps window. */
+    if(st.selected>=st.n && st.selected<MAX_ENTRIES)st.selected=st.n-1;
 }
 
 static void change_package(const char *op,const char *target)
 {
     if(!st.persistent){message("volume");return;}
-    if(installer){message("busy");return;}
-    if(!strcmp(op,"remove") && server){message("restart");return;}
+    if(installer || stopping || queued_launch || setup_pid){message("busy");return;}
+    if(!strcmp(op,"remove") && session_active()){
+        message(grouped?"restart":"restartrequired");return;
+    }
+    if(strlen(target)>=sizeof request.target){message("badfile");return;}
+    struct PackageRequest next={0};
+    snprintf(next.op,sizeof next.op,"%s",op);
+    snprintf(next.target,sizeof next.target,"%s",target);
+    unlink("/run/apps.cancel");
     unlink("/run/apps.status");
     pid_t p=fork();
     if(!p){
@@ -62,51 +81,127 @@ static void change_package(const char *op,const char *target)
         _exit(127);
     }
     if(p<0){message("worker");return;}
-    installer=p;st.busy=1;
+    request=next;
+    installer=p;st.busy=1;st.confirm=-1;st.edit=0;
     st.file[0]=st.detail[0]=0;
+    st.bytes=st.expected=0;
+    st.cancel_pending=0;
     st.progress=st.total=0;
     message("check");
+}
+
+static int can_cancel(void)
+{
+    return installer && !st.cancel_pending && (!strcmp(request.op,"install") || !strcmp(request.op,"file")) &&
+           (!strcmp(st.phase,"check") || !strcmp(st.phase,"resolve") ||
+            !strcmp(st.phase,"download") || !strcmp(st.phase,"verify"));
+}
+static void cancel_package(void)
+{
+    if(!can_cancel())return;
+    /* A marker, not a signal. The worker finishes an apk mutation if it
+       has already entered the commit phase. */
+    int fd=open("/run/apps.cancel",O_CREAT|O_WRONLY|O_CLOEXEC|O_NOFOLLOW,0600);
+    if(fd>=0){close(fd);st.cancel_pending=1;}
+}
+static int package_retry_available(void)
+{
+    return !installer && request.error[0] && !strcmp(request.error,st.phase);
+}
+static void retry_package(void)
+{
+    if(!package_retry_available())return;
+    if(!strcmp(request.op,"search"))
+        snprintf(st.name,sizeof st.name,"%.*s",(int)sizeof st.name-1,request.target);
+    change_package(request.op,request.target);
 }
 
 static void poll_installer(void)
 {
     if(!installer)return;
     int status=0;
-    int ended=waitpid(installer,&status,WNOHANG)==installer;
+    pid_t result=waitpid(installer,&status,WNOHANG);
+    if(result<0 && errno==EINTR)return;
     FILE *f=fopen("/run/apps.status","r");
     char phase[32]={0},label[128]={0};int n=0,total=0;
     if(f){
-        if(fscanf(f,"%31s %d %d %127s",phase,&n,&total,label)>=3 &&
-           (strcmp(phase,st.phase) || n!=st.progress || strcmp(label,st.detail))){
+        long long bytes=0,expected=0;
+        if(fscanf(f,"%31s %d %d %127s %lld %lld",phase,&n,&total,label,&bytes,&expected)>=3 &&
+           strcmp(phase,"error") && (strcmp(phase,st.phase) || n!=st.progress ||
+           total!=st.total || bytes!=st.bytes || expected!=st.expected || strcmp(label,st.detail))){
+            st.bytes=bytes;st.expected=expected;
             snprintf(st.detail,sizeof st.detail,"%s",label);
             st.progress=n;st.total=total;
             message(phase);
         }
         fclose(f);
     }
-    if(!ended)return;
-    installer=0;st.busy=0;
+    if(!result)return;
+    unlink("/run/apps.cancel");
+    installer=0;st.busy=st.cancel_pending=0;st.confirm=-1;
+    update_space();
     load_library();
-    if(!strcmp(phase,"error"))message(label);
-    else if(!WIFEXITED(status) || WEXITSTATUS(status)!=0 || !phase[0])message("worker");
-    else if(!strcmp(phase,"done")){
+    if(result<0 || !WIFEXITED(status) || WEXITSTATUS(status)!=0 ||
+       (strcmp(phase,"done") && strcmp(phase,"removed") && strcmp(phase,"cleaned") && strcmp(phase,"results"))){
+        message(!strcmp(phase,"error") && label[0]?label:"worker");
+        /* Removing an app always requires a fresh confirmation. A retry of an
+         * install must use the original request, even after the user scrolls. */
+        if(strcmp(request.op,"remove") && strcmp(request.op,"clean")){
+            snprintf(request.error,sizeof request.error,"%s",st.phase);
+            const char *slash=strrchr(request.target,'/');
+            snprintf(st.detail,sizeof st.detail,"%.*s",(int)sizeof st.detail-1,
+                     slash?slash+1:request.target);
+        }
+    }else if(!strcmp(phase,"results")){
+        show_results();
+    }else if(!strcmp(phase,"done")){
         int i=find_entry(label);
-        if(i>=0)st.top=st.selected=i;
+        if(i>=0){st.selected=i;st.tab=1;st.reveal=1;}
         st.edit=0;
     }
     app_software.dirty=1;
 }
 
-static int exited(pid_t *p)
+static int exited(pid_t *p,int *code)
 {
-    if(*p<=0 || waitpid(*p,NULL,WNOHANG)!=*p)return 0;
+    if(*p<=0)return 0;
+    int status=0;
+    pid_t result=waitpid(*p,&status,WNOHANG);
+    if(!result || (result<0 && errno!=ECHILD))return 0;
+    if(code)*code=result>0 && WIFEXITED(status)?WEXITSTATUS(status):-1;
     *p=0;return 1;
+}
+
+/* All processes spawned into the Alpine desktop, including descendants
+ * that detach from their original process group, stay in this one cgroup.
+ * Setup, the HMH desktop and package workers never join it. */
+static int group_write(const char *path,const char *value)
+{
+    int fd=open(path,O_WRONLY|O_CLOEXEC|O_NOFOLLOW);
+    if(fd<0)return 0;
+    int ok=write(fd,value,2)==2;
+    close(fd);
+    return ok;
+}
+static int group_empty(void)
+{
+    FILE *f=fopen(SESSION_GROUP "/cgroup.events","r");
+    if(!f)return 0;
+    char line[64];
+    int empty=0;
+    while(fgets(line,sizeof line,f))
+        if(!strcmp(line,"populated 0\n")){empty=1;break;}
+    fclose(f);
+    return empty;
 }
 static pid_t child(const char *const *argv,int input)
 {
     pid_t p=fork();
     if(p!=0)return p>0?p:0;
     log_output();
+    if(grouped && !group_write(SESSION_GROUP "/cgroup.procs","0\n")){
+        perror("joining Linux desktop cgroup");_exit(126);
+    }
     if(input<0)input=open("/dev/null",O_RDONLY);
     if(input<0 || dup2(input,0)<0)_exit(126);
     if(syscall(SYS_close_range,3u,~0u,0u)<0)_exit(126);
@@ -114,7 +209,8 @@ static pid_t child(const char *const *argv,int input)
        setgroups(0,NULL)<0 || setgid(1000)<0 || setuid(1000)<0 ||
        prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0)<0)_exit(126);
     const char *env[]={"DISPLAY=:1","HOME=/home/hmh","USER=hmh","LOGNAME=hmh",
-        "XDG_RUNTIME_DIR=/run/user/1000","SAL_USE_VCLPLUGIN=gen","SHELL=/bin/sh",
+        "XDG_RUNTIME_DIR=/run/user/1000","GSETTINGS_BACKEND=keyfile",
+        "GSETTINGS_SCHEMA_DIR=/run/user/1000/schemas","SAL_USE_VCLPLUGIN=gen","SHELL=/bin/sh",
         "PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin","LIBGL_ALWAYS_SOFTWARE=1",
         lang()==LANG_ZH?"LANG=zh_CN.UTF-8":"LANG=en_US.UTF-8",NULL};
     execve(argv[0],(char *const *)argv,(char *const *)env);
@@ -127,8 +223,101 @@ static int input_start(void)
     bridge=child((const char *[]){"/run/hmh-xinput",NULL},pair[1]);
     close(pair[1]);
     if(channel>=0)close(channel);
-    channel=pair[0];
-    return bridge>0;
+    if(!bridge){close(pair[0]);channel=-1;return 0;}
+    channel=pair[0];return 1;
+}
+
+static void signal_clients(int sig)
+{
+    /* PIDs are direct unreaped children. Do not use a negative PID or
+     * signal zero, even on a failed fork. */
+    for(int i=0;i<24;i++)if(clients[i]>1)kill(clients[i],sig);
+    if(bridge>1)kill(bridge,sig);
+    if(wm_pid>1)kill(wm_pid,sig);
+    if(server>1)kill(server,sig);
+}
+
+static void stop_display(int failed)
+{
+    if(stopping)return;
+    stopping=failed?2:1;
+    stop_at=wm_frame_ms();
+    st.view=queued_launch=ready=black=0;
+    if(channel>=0)close(channel);
+    if(screenfd>=0)close(screenfd);
+    channel=screenfd=-1;
+    free(framebuf);framebuf=NULL;
+    free(shadow);shadow=NULL;
+    signal_clients(SIGTERM);
+    message("stopping");
+}
+static void end_session(void)
+{
+    if(stopping || !session_active())return;
+    if(installer || setup_pid){message("busy");return;}
+    if(!grouped || restart_required){message("restartrequired");return;}
+    stop_display(0);
+}
+
+static void finish_stop(unsigned now)
+{
+    int running=server || wm_pid || bridge;
+    for(int i=0;i<24;i++)if(clients[i]>0)running=1;
+    int elapsed=(int)(now-stop_at);
+    if(elapsed>=1000 && (running || (grouped && !group_empty()))){
+        signal_clients(SIGKILL);
+        if(grouped)group_write(SESSION_GROUP "/cgroup.kill","1\n");
+    }
+    if(running || (grouped && !group_empty())){
+        if(elapsed>=5000)message("restartrequired");
+        return;
+    }
+    /* Without a child cgroup we cannot prove that a detached process is
+     * gone after a server crash. Keep package removal disabled in that case. */
+    restart_required=!grouped;
+    message(stopping==2?"session":"stopped");
+    stopping=grouped=0;
+}
+
+static int executable_in_root(const char *path)
+{
+    char full[256];
+    snprintf(full,sizeof full,LINUX_ROOT "%s",path);
+    struct stat s;
+    /* Absolute symlinks have to resolve inside the Alpine chroot. Leave
+     * the final executable permission check to execve after setuid. */
+    return !lstat(full,&s) && (S_ISLNK(s.st_mode) ||
+                             (S_ISREG(s.st_mode) && (s.st_mode&0111)));
+}
+
+static int desktop_launcher(const char *name,LinuxLauncher *out)
+{
+    int fd=open(LINUX_ROOT "/usr/share/applications",O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);
+    if(fd<0)return 0;
+    DIR *dir=fdopendir(fd);
+    if(!dir){close(fd);return 0;}
+    int best=0;
+    struct dirent *entry;
+    while((entry=readdir(dir))!=NULL){
+        const char *filename=entry->d_name;
+        if(filename[0]=='.' || !strstr(filename,".desktop"))continue;
+        int f=openat(fd,filename,O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW);
+        if(f<0)continue;
+        struct stat s;
+        if(fstat(f,&s) || !S_ISREG(s.st_mode) || s.st_uid || (s.st_mode&022) ||
+           s.st_size>65536){close(f);continue;}
+        FILE *fp=fdopen(f,"r");
+        if(!fp){close(f);continue;}
+        LinuxLauncher candidate;
+        int rank=launcher_parse(fp,filename,name,&candidate);
+        fclose(fp);
+        if(rank>best && executable_in_root(candidate.path)){
+            *out=candidate;best=rank;
+            if(best==3)break;
+        }
+    }
+    closedir(dir);
+    return best;
 }
 static void launch(void)
 {
@@ -141,33 +330,34 @@ static void launch(void)
     if(!strcmp(launch_name,"libreoffice-calc"))tool="--calc";
     if(!strcmp(launch_name,"libreoffice-impress"))tool="--impress";
     if(!strcmp(launch_name,"libreoffice-draw"))tool="--draw";
-    const char *args[10]={0};
-    char bin[160];
+    const char *wrapper[11]={"/run/hmh-open"};
+    const char **args=wrapper+1;
+    LinuxLauncher app;
     if(tool || !strcmp(launch_name,"libreoffice")){
         args[0]="/usr/lib/libreoffice/program/soffice";
         args[1]="--nologo";args[2]="--norestore";args[3]="--nofirststartwizard";
         args[4]=document[0]?document:tool;
     }else{
-        /* Ordinary desktop packages with a same-name executable use it
-         * directly. Console tools run in xterm without a shell string. */
-        snprintf(bin,sizeof bin,"/usr/bin/%s",launch_name);
-        char path[256];
-        snprintf(path,sizeof path,LINUX_ROOT "%s",bin);
-        if(access(path,X_OK)){message("noexec");return;}
-        snprintf(path,sizeof path,LINUX_ROOT "/usr/share/applications/%s.desktop",launch_name);
-        if(!access(path,R_OK) || !strcmp(launch_name,"xcalc") ||
-           !strcmp(launch_name,"xterm") || !strcmp(launch_name,"xeyes"))args[0]=bin;
+        if(!desktop_launcher(launch_name,&app)){
+            snprintf(app.path,sizeof app.path,"/usr/bin/%s",launch_name);
+            if(!executable_in_root(app.path)){message("noexec");return;}
+            app.terminal=strcmp(launch_name,"xcalc") && strcmp(launch_name,"xterm") &&
+                         strcmp(launch_name,"xeyes");
+        }
+        if(!app.terminal)args[0]=app.path;
         else{
-            args[0]="/usr/bin/xterm";args[1]="-hold";args[2]="-e";args[3]=bin;
+            args[0]="/usr/bin/xterm";args[1]="-hold";args[2]="-e";args[3]=app.path;
         }
     }
-    clients[i]=child(args,-1);
+    clients[i]=child(wrapper,-1);
     if(!clients[i]){message("worker");return;}
+    last_change=wm_frame_ms();
     message("running");st.view=1;
 }
 static void start_session(const char *name,const char *file)
 {
-    if(!st.persistent || st.busy || queued_launch)return;
+    if(!st.persistent || st.busy || queued_launch || stopping)return;
+    if(restart_required){message("restartrequired");return;}
     if(find_entry(name)<0 || !entries[find_entry(name)].version[0]){message("installfirst");return;}
     snprintf(launch_name,sizeof launch_name,"%s",name);
     snprintf(document,sizeof document,"%s",file?file:"");
@@ -183,23 +373,41 @@ static void start_session(const char *name,const char *file)
 }
 static void poll_session(unsigned now)
 {
-    if(exited(&setup_pid)){
-        if(access("/run/linux-ready",F_OK)){queued_launch=0;message("session");return;}
+    int code;
+    if(exited(&setup_pid,&code)){
+        if(code || access("/run/linux-ready",F_OK)){queued_launch=0;message("session");return;}
+        grouped=!access(SESSION_GROUP "/cgroup.kill",W_OK) &&
+                !access(SESSION_GROUP "/cgroup.procs",W_OK);
+        if(grouped && !group_empty()){
+            queued_launch=grouped=0;restart_required=1;message("restartrequired");return;
+        }
         server=child((const char *[]){"/run/hmh-display",NULL},-1);
         if(!server){queued_launch=0;message("session");return;}
     }
-    for(int i=0;i<24;i++)exited(clients+i);
-    exited(&wm_pid);
-    if(exited(&server)){
-        if(screenfd>=0)close(screenfd);
-        screenfd=-1;ready=0;st.view=queued_launch=0;message("session");
+    int failed=0;
+    for(int i=0;i<24;i++)
+        if(exited(clients+i,&code) && code)failed=1;
+    exited(&wm_pid,NULL);
+    int lost_server=exited(&server,NULL);
+    int lost_input=exited(&bridge,NULL);
+    if(stopping){finish_stop(now);return;}
+    if(lost_server){stop_display(1);return;}
+    if(failed && st.view && (!ready || black)){
+        st.view=0;message("launcherr");
     }
-    if(exited(&bridge) && screenfd>=0){
-        close(channel);channel=-1;st.view=0;message("session");
+    if(lost_input && screenfd>=0){
+        if(channel>=0)close(channel);
+        channel=-1;
+        /* A failed input helper must not terminate live documents. */
+        static unsigned input_retry;
+        if((input_retry && now-input_retry<5000) || !input_start()){
+            st.view=ready=0;message("session");
+        }
+        input_retry=now;
     }
     if(!server)return;
     if(queued_launch && (int)(now-started_at)>20000){
-        queued_launch=0;message("session");return;
+        stop_display(1);return;
     }
     if(queued_launch && screenfd<0 && !access(LINUX_ROOT "/tmp/.X11-unix/X1",F_OK)){
         int fd=open(LINUX_ROOT "/tmp/Xvfb_screen0",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
@@ -207,10 +415,11 @@ static void poll_session(unsigned now)
         unsigned h[25];
         if(read(fd,h,sizeof h)!=sizeof h || ntohl(h[1])!=7 || ntohl(h[4])!=XW ||
            ntohl(h[5])!=XH || ntohl(h[11])!=32 || ntohl(h[12])!=4*XW ||
-           ntohl(h[0])>4096 || ntohl(h[19])>256){close(fd);return;}
+           ntohl(h[0])<sizeof h || ntohl(h[0])>4096 || ntohl(h[19])>256){close(fd);return;}
         pixel_offset=ntohl(h[0])+ntohl(h[19])*12;
         screenfd=fd;
         wm_pid=child((const char *[]){"/usr/bin/openbox",NULL},-1);
+        if(!wm_pid){stop_display(1);return;}
         started_at=now;
     }
     if(screenfd<0)return;
@@ -219,23 +428,38 @@ static void poll_session(unsigned now)
         launch();
     }
     if(!software_interactive())return;
+    /* A stationary desktop does not need a 4 MiB copy every 33 ms. An
+     * input event or a changed frame restores interactive sampling. */
+    if(ready && now-last_change>350 && now-last_read<140)return;
+    last_read=now;
     if(!framebuf)framebuf=malloc(XSIZE);
     if(!shadow)shadow=calloc(1,XSIZE);
     if(!framebuf || !shadow){st.view=0;message("memory");return;}
     if(pread(screenfd,shadow,XSIZE,pixel_offset)==XSIZE && (!ready || memcmp(framebuf,shadow,XSIZE))){
+        last_change=now;
         unsigned *swap=framebuf;framebuf=shadow;shadow=swap;
         ready=1;black=1;
-        for(int p=0;p<XW*XH;p+=53)if(framebuf[p]&0xffffff){black=0;break;}
+        for(int p=0;p<XW*XH;p+=53){
+            unsigned rgb=framebuf[p]&0xffffff;
+            if(rgb && rgb!=HMH_X11_BACKGROUND){black=0;break;}
+        }
         app_software.dirty=1;
     }
 }
 static void send_input(const Event *e)
 {
+    last_change=wm_frame_ms();
     if(channel>=0)send(channel,e,sizeof *e,MSG_NOSIGNAL|MSG_DONTWAIT);
 }
 #else
 static void load_library(void){st.n=FIXED;}
-static void change_package(const char *op,const char *name){(void)op;(void)name;message("volume");}
+static void change_package(const char *op,const char *name){(void)op;(void)name;(void)show_results;message("volume");}
+static int session_active(void){return 0;}
+static void end_session(void){}
+static int package_retry_available(void){return 0;}
+static int can_cancel(void){return 0;}
+static void cancel_package(void){}
+static void retry_package(void){}
 static void start_session(const char *name,const char *file){(void)name;(void)file;}
 static void send_input(const Event *e){(void)e;}
 #endif

@@ -20,6 +20,7 @@
 #define RGB(r, g, b) ((((unsigned)(r)) << 16) | (((unsigned)(g)) << 8) | ((unsigned)(b)))
 #define C_BLACK   0x00000000u
 #define C_WHITE   0x00ffffffu
+#define HMH_X11_BACKGROUND 0x10243bu
 
 typedef struct Theme {
     unsigned int bg;        /* desktop background (top of gradient)   */

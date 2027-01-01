@@ -2,9 +2,15 @@
 
 A small x86-64 Linux desktop with a software compositor, glass controls and a window manager written in C. Boot it from a single live ISO or render the desktop to a file on Linux.
 
-**[Download 0.3.3 for x86-64](https://github.com/fengraoyaoshi/HMH-OS/releases/download/v0.3.3/HMH-OS-0.3.3-x86_64.iso)** · [Checksums and sources](https://github.com/fengraoyaoshi/HMH-OS/releases/tag/v0.3.3) · [Architecture](docs/architecture-en.md) · [中文概要](#中文概要)
+**[Download 0.3.4 for x86-64](https://github.com/fengraoyaoshi/HMH-OS/releases/download/v0.3.4/HMH-OS-0.3.4-x86_64.iso)** · [Checksums and sources](https://github.com/fengraoyaoshi/HMH-OS/releases/tag/v0.3.4) · [Architecture](docs/architecture-en.md) · [中文概要](#中文概要)
 
 ![HMH OS live desktop with Clock, Calendar, Files, Reader, Settings, Apps, Downloads and a compact Dock](docs/desktop.png)
+
+## Find an app by what it does
+
+Open **Apps**, press **F2** and type `word processor` or `libreoffice`. Press **Enter** to search the signed Alpine package indexes. The first search downloads the indexes to your data disk. After that you can browse cached results offline. Choose **Installed** to see what you can open now.
+
+![Searching for LibreOffice on an offline QEMU guest](docs/catalog.png)
 
 ## Install Writer and reopen a document after reboot
 
@@ -12,11 +18,13 @@ Open **Apps → LibreOffice Writer → Install**. The desktop fetches the signed
 
 ![LibreOffice Writer opening a saved ODT from Files in the offline QEMU guest](docs/writer.png)
 
-- **Windows** — put the [launcher](https://github.com/fengraoyaoshi/HMH-OS/releases/download/v0.3.3/HMH-OS-0.3.3-Windows.exe) next to the ISO. Install 64-bit QEMU with GTK. The launcher creates a growing 4 GiB virtual disk once and reuses it across sessions.
-- **Linux and other VM hosts** — start with the [blank QCOW2 disk](https://github.com/fengraoyaoshi/HMH-OS/releases/download/v0.3.3/HMH-OS-0.3.3-blank.qcow2). For USB or bare metal use a separate marked ext4 data volume. [Setup, backups and recovery](docs/apps.md#choose-your-data-volume).
+- **Windows** — put the [launcher](https://github.com/fengraoyaoshi/HMH-OS/releases/download/v0.3.4/HMH-OS-0.3.4-Windows.exe) next to the ISO. Install 64-bit QEMU with GTK. The launcher creates a growing 4 GiB virtual disk once and reuses it across sessions.
+- **Linux and other VM hosts** — start with the [blank QCOW2 disk](https://github.com/fengraoyaoshi/HMH-OS/releases/download/v0.3.4/HMH-OS-0.3.4-blank.qcow2). For USB or bare metal use a separate marked ext4 data volume. [Setup, backups and recovery](docs/apps.md#choose-your-data-volume).
 - **Storage and compatibility** — check for **Saved on disk** in Apps. The ISO alone starts in RAM. The first Writer installation used about 1.5 GiB including fonts, dependencies and cache. The installer targets Alpine 3.22 x86_64. Windows applications, Android packages, DEB and RPM are unsupported.
 
-![Writer installed alongside shortcuts to Calc, Impress, Calculator and Terminal](docs/apps.png)
+![Writer and Calc installed alongside six more suggested applications](docs/apps.png)
+
+**Upgrading from 0.3.3?** Shut down the VM and back up `%LOCALAPPDATA%\HMH-OS\HMH-Data.qcow2`. Start the new launcher with its matching ISO. It will reuse the existing disk. Leave the blank disk images alone. [Install, recover space and manage running apps](docs/apps.md).
 
 ## Download files
 
@@ -26,7 +34,7 @@ Open **Downloads** from the Dock, enter a direct file URL and press **Enter**. T
 
 - Track bytes, speed and progress while you work in another window. Pause, resume or retry individual files. Closing Downloads leaves the queue running.
 - Choose **Open folder** to inspect `/data/Downloads`. Completed transfers persist with a data disk. Choose **Install** on an Alpine `.apk` to start verification. Downloads never runs a file automatically.
-- **On Windows**, put the optional [VM launcher](https://github.com/fengraoyaoshi/HMH-OS/releases/download/v0.3.3/HMH-OS-0.3.3-Windows.exe) beside the ISO. With 64-bit QEMU in `Program Files\qemu`, double-click the launcher, paste a URL and choose **Send link**. Review the link inside HMH OS, then click **Download**.
+- **On Windows**, put the optional [VM launcher](https://github.com/fengraoyaoshi/HMH-OS/releases/download/v0.3.4/HMH-OS-0.3.4-Windows.exe) beside the ISO. With 64-bit QEMU in `Program Files\qemu`, double-click the launcher, paste a URL and choose **Send link**. Review the link inside HMH OS, then click **Download**.
 
 [Downloads guide and implementation](docs/downloads.md) · [Windows launcher source](tools/windows/Live.cs)
 
@@ -49,12 +57,12 @@ Open **Settings → Display** to compare **Panel** (active output) with **Render
 
 ## Boot the QEMU demo
 
-Download the ISO and `SHA256SUMS` from the same release. Check the digest before booting. On Windows use `Get-FileHash .\HMH-OS-0.3.3-x86_64.iso -Algorithm SHA256`. On Linux run the following commands in the download directory.
+Download the ISO and `SHA256SUMS` from the same release. Check the digest before booting. On Windows use `Get-FileHash .\HMH-OS-0.3.4-x86_64.iso -Algorithm SHA256`. On Linux run the following commands in the download directory.
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
 qemu-system-x86_64 -m 512M -smp 2 -nic user,model=virtio-net-pci -vga virtio \
-  -device virtio-tablet-pci -boot d -cdrom HMH-OS-0.3.3-x86_64.iso
+  -device virtio-tablet-pci -boot d -cdrom HMH-OS-0.3.4-x86_64.iso
 ```
 
 This command starts a RAM-only live preview. It starts without a disk, does not install itself, and loses session files on shutdown. Leave valuable writable disks detached. The desktop runs as root. Use an isolated VM. The first menu entry requests 2K on QEMU VirtIO. To advertise QHD explicitly, replace `-vga virtio` with `-vga none -device virtio-vga,xres=2560,yres=1440`. The second entry also requests 2K on supported physical DRM outputs. Use **Compatibility display** if the screen stays blank.
@@ -70,6 +78,8 @@ The hybrid ISO supports BIOS and x86-64 UEFI with Secure Boot off. If writing to
 | Fullscreen | F11, then Esc to leave |
 | Close | Alt+F4 |
 | Select the link or open the Downloads folder | Ctrl+L or Ctrl+O in Downloads |
+| Search packages or install the exact name | F2, then Enter or Ctrl+Enter |
+| Switch Linux windows or toggle maximization | Ctrl+F9 or Ctrl+F10 |
 | Return from a Linux program to Apps | Ctrl+F12 |
 | Keyboard pointer | F8 |
 
@@ -101,11 +111,13 @@ make -j4 iso KERNEL=/path/to/bzImage BUSYBOX=/path/to/busybox
 
 ## 中文概要
 
-HMH OS 是一个基于 Linux 的轻量桌面实验。0.3.3 提供可启动的 x86-64 [Live ISO](https://github.com/fengraoyaoshi/HMH-OS/releases/tag/v0.3.3)，支持窗口堆叠、后台保活、最小化、动态任务栏和触底呼出的全屏 Dock。[Wave](https://github.com/fengraoyaoshi/HMH-Wave) 已独立，默认镜像不含浏览器。
+HMH OS 是一个基于 Linux 的轻量桌面实验。0.3.4 提供可启动的 x86-64 [Live ISO](https://github.com/fengraoyaoshi/HMH-OS/releases/tag/v0.3.4)，支持窗口堆叠、后台保活、最小化、动态任务栏和触底呼出的全屏 Dock。[Wave](https://github.com/fengraoyaoshi/HMH-Wave) 已独立，默认镜像不含浏览器。
 
 **从 Dock 打开「应用」**，在 LibreOffice Writer 旁点击「安装」。看到「已启用持久化」时，应用、用户配置、已完成的下载和文档会保存在数据盘上。首次安装 Writer 含依赖和缓存约占 1.5 GiB。文档保存到 Documents 后，重启即可从「文件」打开。[虚拟机与实体机数据盘说明](docs/apps.md#中文概要)。
 
-**从 Dock 打开「下载」**，输入文件直链，按回车开始。支持后台排队、进度与速度显示、暂停、重试和有条件的断点续传。下载目录为 `/data/Downloads`。支持在完成后点「安装」处理 Alpine 3.22 x86_64 官方签名软件包，不支持安卓 APK、DEB 或 RPM。Windows 用户可以把[可选启动器](https://github.com/fengraoyaoshi/HMH-OS/releases/download/v0.3.3/HMH-OS-0.3.3-Windows.exe)放在 ISO 旁边，安装好 64 位 QEMU 后双击启动器，粘贴并发送链接，在虚拟机内确认下载。
+按 **F2** 输入软件包名或英文关键词，回车搜索。下载中可以取消，失败后按 **F5** 重试。按 **Ctrl+F9** 切换 Linux 窗口，**Ctrl+F10** 最大化，**Ctrl+F12** 返回应用列表。卸载前先保存文档，再结束会话。Windows 从 0.3.3 升级时只需更换启动器和 ISO，请保留原有数据盘。
+
+**从 Dock 打开「下载」**，输入文件直链，按回车开始。支持后台排队、进度与速度显示、暂停、重试和有条件的断点续传。下载目录为 `/data/Downloads`。支持在完成后点「安装」处理 Alpine 3.22 x86_64 官方签名软件包，不支持安卓 APK、DEB 或 RPM。Windows 用户可以把[可选启动器](https://github.com/fengraoyaoshi/HMH-OS/releases/download/v0.3.4/HMH-OS-0.3.4-Windows.exe)放在 ISO 旁边，安装好 64 位 QEMU 后双击启动器，粘贴并发送链接，在虚拟机内确认下载。
 
 ![下载管理器](docs/downloads-zh.png)
 
