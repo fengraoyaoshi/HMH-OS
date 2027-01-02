@@ -2,11 +2,11 @@
 
 ## Try Writer in five steps
 
-1. Download the **ISO and Windows launcher** from [v0.3.5](https://github.com/fengraoyaoshi/HMH-OS/releases/tag/v0.3.5). Leave the filenames unchanged and put both in one folder. Install 64-bit QEMU with GTK in `Program Files\qemu`. Start the launcher. The first boot creates an empty disk automatically.
+1. Download the **ISO and Windows launcher** from [v0.3.6](https://github.com/fengraoyaoshi/HMH-OS/releases/tag/v0.3.6). Leave the filenames unchanged and put both in one folder. Install 64-bit QEMU with GTK in `Program Files\qemu`. Start the launcher. The first boot creates an empty disk automatically.
 2. Open **Apps** in the Dock. Look for **Saved on disk**. If you see **Live session**, check the storage section below before saving anything important.
 3. Choose **Install** next to **LibreOffice Writer**. Wait for **Open**. Installation uses the guest's wired connection, including QEMU NAT. The first Writer installation used about 1.5 GiB including the Linux runtime, CJK fonts, Chinese language pack and package cache in our test. Allow 2 GiB free.
 4. Click **Open** and give the X server and Writer a few seconds to start. Press **F11** for a larger view. Type a sentence, press **Ctrl+S** and save `hello.odt` in Documents. Close the document before rebooting.
-5. Use the HMH power menu to restart. Open **Files** and double-click `hello.odt`. Writer can reopen the document without networking. A saved document survives a restart. An unsaved editing session does not.
+5. Select **H → Reboot** at the left end of the Dock. Open **Files** and double-click `hello.odt`. Writer can reopen the document without networking. A saved document survives a restart. An unsaved editing session does not.
 
 ![Opening an ODT file from Files after restarting without a network adapter](writer.png)
 
@@ -53,15 +53,15 @@ The Windows launcher uses 3 GiB RAM. It checks the ISO and creates the disk via 
 For other QEMU installations, download the blank QCOW2 asset once. Copy it to a new filename without overwriting your existing disk. Reuse the **same working copy** every time.
 
 ```sh
-cp -n HMH-OS-0.3.5-blank.qcow2 HMH-Data.qcow2
+cp -n HMH-OS-0.3.6-blank.qcow2 HMH-Data.qcow2
 qemu-system-x86_64 -m 3072 -smp 3 -vga virtio -device virtio-tablet-pci \
-  -nic user,model=virtio-net-pci -boot d -cdrom HMH-OS-0.3.5-x86_64.iso \
+  -nic user,model=virtio-net-pci -boot d -cdrom HMH-OS-0.3.6-x86_64.iso \
   -drive if=virtio,format=qcow2,file=HMH-Data.qcow2
 ```
 
 ### Dedicated USB or SATA disk
 
-Keep the boot ISO on a separate device. The easiest layout uses one boot stick and a second, empty data stick. Use **only a spare, backed-up target**. Decompress `HMH-OS-0.3.5-blank-ext4.img.gz` and write the resulting **4 GiB raw filesystem** to the dedicated data device with a raw image writer. This overwrites that device. The data image has no partition table or bootloader. Windows may offer to format it. Decline that prompt. Unplug the second device to boot temporarily without it.
+Keep the boot ISO on a separate device. The easiest layout uses one boot stick and a second, empty data stick. Use **only a spare, backed-up target**. Decompress `HMH-OS-0.3.6-blank-ext4.img.gz` and write the resulting **4 GiB raw filesystem** to the dedicated data device with a raw image writer. This overwrites that device. The data image has no partition table or bootloader. Windows may offer to format it. Decline that prompt. Unplug the second device to boot temporarily without it.
 
 An existing, dedicated ext4 partition can also be prepared on Linux. Give that partition the exact label `HMH_DATA` with a disk utility. In its mounted root, create a regular file named `HMH-DATA-V1` with the single line `HMH OS data v1`. Unmount it cleanly. HMH does not repartition or format disks. A normal NTFS, FAT or exFAT data partition cannot host the Linux environment. Use a trusted volume and keep unrelated drives detached. This kernel includes VirtIO block, USB mass storage, SCSI disk and AHCI drivers. It lacks a native NVMe driver.
 

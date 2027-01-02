@@ -19,6 +19,7 @@ int main(void)
     gui_init(&canvas);
     set_lang(LANG_ZH);
     gui_intro();
+    const int home=W/2-32*g_napps-4,clock=home+72;
     int partial=0;
     long long draw_ns=0;
     for(int i=0;i<206;i++){
@@ -28,18 +29,18 @@ int main(void)
             x=350+(i-18)*7;
             emit(EV_MOUSE_MOVE,x,596,ms);
         }
-        if(i==46) emit(EV_MOUSE_MOVE,W/2-32*g_napps+32,596,ms);
-        if(i==50) emit(EV_MOUSE_DOWN,W/2-32*g_napps+32,596,ms);
-        if(i==52) emit(EV_MOUSE_UP,W/2-32*g_napps+32,596,ms);
+        if(i==46) emit(EV_MOUSE_MOVE,clock,596,ms);
+        if(i==50) emit(EV_MOUSE_DOWN,clock,596,ms);
+        if(i==52) emit(EV_MOUSE_UP,clock,596,ms);
         if(i==67) emit(EV_MOUSE_MOVE,978,37,ms);
         if(i==75) emit(EV_MOUSE_DOWN,978,37,ms);
         if(i==76) emit(EV_MOUSE_UP,978,37,ms);
         if(i==90) emit(EV_MOUSE_MOVE,223,201,ms);
         if(i==94) emit(EV_MOUSE_DOWN,223,201,ms);
         if(i==98) emit(EV_MOUSE_UP,223,201,ms);
-        if(i==101) emit(EV_MOUSE_MOVE,34,596,ms);
-        if(i==106) emit(EV_MOUSE_DOWN,34,596,ms);
-        if(i==108) emit(EV_MOUSE_UP,34,596,ms);
+        if(i==101) emit(EV_MOUSE_MOVE,home,596,ms);
+        if(i==106) emit(EV_MOUSE_DOWN,home,596,ms);
+        if(i==108) emit(EV_MOUSE_UP,home,596,ms);
         if(i==124) emit(EV_MOUSE_MOVE,820,260,ms);
         if(i==130) emit(EV_MOUSE_DOWN,820,260,ms);
         if(i==132) emit(EV_MOUSE_UP,820,260,ms);

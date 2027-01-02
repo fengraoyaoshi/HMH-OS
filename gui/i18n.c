@@ -326,6 +326,7 @@ static const Entry dict[] = {
     { "CONNECTED",         "已连接" },
     { "FAILED",            "失败" },
     { "IDLE",              "空闲" },
+    { "Exit fullscreen", "退出全屏" },
     { "Power",             "电源" },
     { "Shut down",         "关机" },
     { "Reboot",            "重启" },

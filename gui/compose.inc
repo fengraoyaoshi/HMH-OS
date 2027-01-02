@@ -35,15 +35,15 @@ static void restore_dock(void)
     size_t count=(size_t)dock_rows*g_screen.w;
     memcpy(g_screen.px+(size_t)(g_screen.h-dock_rows)*g_screen.w,dock_base,count*4);
 }
-/* Track the actual silhouette and tooltip. The two corner controls are
- * stationary unless the Dock is sliding or the power target changes. */
+/* Include the power tooltip and the moving ends of the expanding Dock. */
 static GuiDamage dock_footprint(void)
 {
     int top=g_screen.h-TASKBAR_H-46,left=dock_start()-24;
-    for(int i=0;i<g_ntb;i++) {
-        int margin=text_w(g_apps[i]->title,1)/2+22;
-        int l=g_tb[i].x+g_tb[i].w/2-margin;
-        int r=g_screen.w-(g_tb[i].x+g_tb[i].w/2+margin);
+    for(int i=-1;i<g_ntb;i++) {
+        Button b=i<0?g_home:g_tb[i];
+        int margin=text_w(b.label,1)/2+22;
+        int l=b.x+b.w/2-margin;
+        int r=g_screen.w-(b.x+b.w/2+margin);
         if(l<left) left=l;
         if(r<left) left=r;
     }
@@ -73,7 +73,7 @@ static int composite_transition(void)
     paint_dock();
     draw_cursor();
     damage[0]=combine_damage(before,transition_prev);
-    if(mouse.x<160 || g_mouse_x<160) band=(GuiDamage){0,g_screen.h-dock_rows,g_screen.w,dock_rows};
+    if(g_fullscreen) band=(GuiDamage){0,g_screen.h-dock_rows,g_screen.w,dock_rows};
     damage[1]=combine_damage(combine_damage(band,old_dock),combine_damage(mouse,cursor_bounds()));
     damaged=damage[0].w?3:1;
     if(damaged==1) damage[0]=damage[1];
@@ -85,7 +85,7 @@ static int composite_transition(void)
  * Keep ordinary composition whenever a glass window could overlap. */
 static int composite_icons(unsigned now)
 {
-    if(!g_wall || menu_lift.x || menu_lift.v || dock_wave.x || dock_wave.v || dock_span.v ||
+    if(!g_wall || menu_lift.x || menu_lift.v || home_lift.x || home_lift.v || dock_wave.x || dock_wave.v || dock_span.v ||
        g_mouse_y>=g_screen.h-TASKBAR_H-10 || g_mouse_down) return 0;
     for(int i=0;i<g_ntb;i++) if(dock_lift[i].x || dock_lift[i].v) return 0;
     GuiDamage b={0};

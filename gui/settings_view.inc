@@ -285,7 +285,7 @@ static void overview(Canvas *c,const Ui *u,const Settings *s)
     landscape(c,x,y,w,h,smaller(22,h/4),-1);
     int pad=h<90?14:26;
     int fs=h<74?18:h<100?23:34;
-    label_at(c,x+pad,y+h/2-fs/3,w-2*pad,"HMH OS   0.3.5",0xffffff,fs,1,0);
+    label_at(c,x+pad,y+h/2-fs/3,w-2*pad,"HMH OS   0.3.6",0xffffff,fs,1,0);
     label_at(c,x+pad,y+h/2+fs/2+5,w-2*pad,id,0xf0faff,h<90?12:16,0,0);
     if(wide && h>=98) {
         int rw=smaller(255,w/3),rx=x+w-pad-rw,ry=y+h/2-36;
@@ -536,7 +536,7 @@ static void about_page(Canvas *c,const Ui *u,const Settings *s)
     int x=u->content_x,y=u->content_y,w=u->content_w;
     int pitch=smaller(50,(u->reboot_btn.y-y-18)/5);
     const char *labels[]={"HMH OS","Kernel","Architecture","Credits","Font"};
-    const char *vals[]={"0.3.5",s->info.kernel,s->info.arch,"HMH OS contributors","Noto Sans SC"};
+    const char *vals[]={"0.3.6",s->info.kernel,s->info.arch,"HMH OS contributors","Noto Sans SC"};
     data_rows(c,x,y,w,pitch,labels,vals,5);
     Button b=u->reboot_btn;
     if(s->confirm_reboot) b.label=tr("Confirm restart");

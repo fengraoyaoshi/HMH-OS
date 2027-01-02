@@ -35,7 +35,7 @@ static void edge_motion(int y)
         dock_pending=1;
     }
 }
-static Spring dock_lift[MAX_APPS], desk_lift[N_DESK], menu_lift;
+static Spring dock_lift[MAX_APPS], desk_lift[N_DESK], menu_lift, home_lift;
 static int zoom, capture_window, anchor_x, anchor_y;
 /* A compact source image plus the pixels covered on the previous frame.
  * Both allocations are transient and bounded by the window dimensions. */
@@ -119,7 +119,7 @@ static void motion_reset(void)
     zoom=capture_window=animating=intro_running=intro_pending=0;
     memset(dock_lift,0,sizeof dock_lift);
     memset(desk_lift,0,sizeof desk_lift);
-    dock_x=dock_wave=menu_lift=(Spring){0};
+    dock_x=dock_wave=menu_lift=home_lift=(Spring){0};
     for(int i=0;i<N_DESK;i++) reveal[i]=1;
 }
 
@@ -224,19 +224,20 @@ static void motion_step(unsigned now)
      * crest collapses where it was, without chasing the cursor off the Dock. */
     int over=g_ntb && g_cursor_seen && !g_power_menu &&
              g_mouse_y>=g_tb[0].y-6 && g_mouse_y<g_tb[0].y+g_tb[0].h+6 &&
-             g_mouse_x>=g_tb[0].x-10 && g_mouse_x<g_tb[g_ntb-1].x+g_tb[g_ntb-1].w+10;
+             g_mouse_x>=g_home.x-10 && g_mouse_x<g_tb[g_ntb-1].x+g_tb[g_ntb-1].w+10;
     if(over) {
         float target=(float)g_mouse_x/g_screen.w;
         if(!dock_wave.x) dock_x=(Spring){target,0};
         approach(&dock_x,target,dt);
     } else dock_x.v=0;
     approach(&dock_wave,over?(g_mouse_down?.40f:1.f):0.f,dt);
-    for(int i=0;i<g_ntb;i++){
-        Button b=g_tb[i];
+    for(int i=-1;i<g_ntb;i++){
+        Button b=i<0?g_home:g_tb[i];
         float dx=(g_mouse_x-b.x-b.w*.5f)/(b.w+6);
         float dy=(g_mouse_y-b.y-b.h*.5f)/b.h;
         float target=g_cursor_seen && !g_power_menu ? unit(1-fabsf(dy)*1.35f)*bell(dx*1.55f):0;
-        approach(&dock_lift[i],target,dt);
+        if(i<0) approach(&home_lift,g_power_menu?.46f:target,dt);
+        else approach(&dock_lift[i],target,dt);
     }
 }
 

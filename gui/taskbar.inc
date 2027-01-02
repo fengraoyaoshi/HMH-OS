@@ -4,10 +4,12 @@
 static Button tasks[MAX_APPS];
 static App *task_apps[MAX_APPS];
 static int task_count;
-static int pinned_width(void) {return g_napps*(TB_APP_W+6)-6;}
+/* Reserve one full slot plus a narrow divider before the application pins. */
+static int home_span(void) {return TB_APP_W+14;}
+static int pinned_width(void) {return home_span()+g_napps*(TB_APP_W+6)-6;}
 static int dock_capacity(void)
 {
-    int room=g_screen.w-pinned_width()-(g_screen.w>=640?196:148);
+    int room=g_screen.w-pinned_width()-(g_screen.w>=640?240:40);
     return room>0?room:0;
 }
 static int dock_extra_width(void)
@@ -30,6 +32,8 @@ static int dock_start(void)
 static void layout_taskbar(void)
 {
     int x=dock_start(),y=dock_top()+(TASKBAR_H-TB_BTN_H)/2;
+    g_home=(Button){.x=x,.y=y,.w=TB_APP_W,.h=TB_BTN_H,.label="Power",.enabled=1};
+    x+=home_span();
     g_ntb=task_count=0;
     for(int i=0;i<g_napps;i++) {
         g_tb[g_ntb++]=(Button){.x=x,.y=y,.w=TB_APP_W,.h=TB_BTN_H,
@@ -109,9 +113,11 @@ static int taskbar_click(int x,int y)
 {
     if(!dock_target(y)) return 0;
     layout_taskbar();
-    if(g_fullscreen && x>=10 && x<58 && y>=dock_top()+(TASKBAR_H-TB_BTN_H)/2 &&
-       y<dock_top()+(TASKBAR_H+TB_BTN_H)/2) {
-        wm_set_fullscreen(0);
+    if(ui_button_hit(&g_home,x,y)) {
+        g_power_menu=1;
+        g_power_sel=-1;
+        /* Do not let a second click land on a stale action during reveal. */
+        memset(g_pm,0,sizeof g_pm);
         return 1;
     }
     for(int i=0;i<g_ntb;i++) if(ui_button_hit(g_tb+i,x,y)) {

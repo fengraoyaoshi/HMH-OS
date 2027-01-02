@@ -1,11 +1,11 @@
-# Rebuild the 0.3.5 live ISO
+# Rebuild the 0.3.6 live ISO
 
-Download the [release assets](https://github.com/fengraoyaoshi/HMH-OS/releases/tag/v0.3.5). The file named `HMH-OS-0.3.5-sources.tar.gz` includes the OS checkout at the release tag, the Linux and BusyBox archives, GRUB packaging sources, the JPEG library, musl and the apk-tools, OpenSSL and zlib source inputs used for the package installer. GitHub's automatic source links include only the OS checkout. Verify the downloads in an empty directory.
+Download the [release assets](https://github.com/fengraoyaoshi/HMH-OS/releases/tag/v0.3.6). The file named `HMH-OS-0.3.6-sources.tar.gz` includes the OS checkout at the release tag, the Linux and BusyBox archives, GRUB packaging sources, the JPEG library, musl and the apk-tools, OpenSSL and zlib source inputs used for the package installer. GitHub's automatic source links include only the OS checkout. Verify the downloads in an empty directory.
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-tar xzf HMH-OS-0.3.5-sources.tar.gz
-cd HMH-OS-0.3.5-sources
+tar xzf HMH-OS-0.3.6-sources.tar.gz
+cd HMH-OS-0.3.6-sources
 root=$PWD
 ```
 
@@ -74,12 +74,14 @@ qemu-img convert -f raw -O qcow2 volume.img HMH-Data.qcow2
 qemu-img check HMH-Data.qcow2
 qemu-img compare -f raw -F qcow2 volume.img HMH-Data.qcow2
 gzip -n -c HMH-Data.qcow2 > HMH-Data.qcow2.gz
-gzip -n -c volume.img > HMH-OS-0.3.5-blank-ext4.img.gz
+gzip -n -c volume.img > HMH-OS-0.3.6-blank-ext4.img.gz
 ```
 
 The launcher expects the compressed QCOW2 in `assets/storage/HMH-Data.qcow2.gz`. No guest home directory with installed apps belongs in a release.
 
 ## Release tests
+
+On 0.3.6 we opened the H menu on a 2560 × 1440 VirtIO desktop and a 1024 × 768 UEFI compatibility display under QEMU with WHPX. We tested dismissal, the bottom-edge reveal, exiting fullscreen and the menu position after minimizing Clock. The guest serial consoles confirmed restart and power off. The compositor replay matched for all 1,016 samples.
 
 Under QEMU with WHPX, 0.3.5 restored a 1920 × 1080 render surface on a 2560 × 1440 output, Chinese UI, light theme, violet accent, 150% mouse speed, large cursor and reverse scrolling from a test disk. We opened readme.txt from the desktop and ran id, pwd and uname in Command. Ctrl+C interrupted sleep and the next command ran in the same window. These checks used virtual hardware.
 

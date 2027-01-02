@@ -927,11 +927,10 @@ static time_t shown_minute;
 static int panel_w,panel_h;
 
 /* taskbar buttons */
-static Button g_tb[MAX_APPS];
+static Button g_tb[MAX_APPS],g_home;
 static int    g_ntb;
 
 /* taskbar geometry: power button on the left, then one icon per app */
-#define TB_POWER_W 44
 #define TB_APP_W   (g_screen.w>=760 && g_screen.h>=640 ? 58 : g_screen.w>=480 ? 42 : 28)
 #define TB_BTN_H   (g_screen.h>=640 ? 56 : 40)
 
@@ -1180,10 +1179,9 @@ int gui_fast_tick(void)
                         (!strcmp(g_active->id,"wave") && wave_busy()));
 }
 
+static int g_power_sel=-1;
+static Button g_pm[4];             /* shutdown / reboot / cancel / exit fullscreen */
 #include "taskbar.inc"
-
-static int  g_power_sel;           /* hovered menu entry           */
-static Button g_pm[3];             /* shutdown / reboot / cancel   */
 
 
 static void do_power(int reboot)
@@ -1201,18 +1199,26 @@ static void draw_power_menu(void)
 {
     if (!g_power_menu && menu_lift.x<.005f) return;
     float t=unit(menu_lift.x);
-    int x=16,y=g_screen.h-TASKBAR_H-228+roundf((1-t)*18);
-    if(g_screen.w<292 || y<4) return;
+    int compact=g_screen.h-TASKBAR_H<236;
+    int height=compact?162:220,rows=height+12;
+    int x=g_home.x-10;
+    if(x>g_screen.w-276) x=g_screen.w-276;
+    if(x<8) x=8;
+    int y=g_screen.h-TASKBAR_H-height-8+roundf((1-t)*18);
+    if(g_screen.w<284 || y<4 || y+rows-4>g_screen.h) return;
     static unsigned under[232][276];
-    if(t<1) for(int j=0;j<232;j++)
+    if(t<1) for(int j=0;j<rows;j++)
         memcpy(under[j],g_screen.px+(size_t)(y-4+j)*g_screen.w+x-4,sizeof under[j]);
-    lens(x,y,268,220,30,1);
-    shell_text(x+134,y+32,tr("Power"),20,0);
-    const char *titles[]={"Shut down","Reboot","Cancel"};
-    for(int k=0;k<3;k++){
-        int w=k==2?236:114,h=k==2?40:100;
-        int left=x+16+(k==1?122:0),top=y+(k==2?164:48);
-        int cx=left+w/2,cy=top+34;
+    lens(x,y,268,height,compact?22:30,1);
+    shell_text(x+134,y+(compact?24:32),tr("Power"),20,0);
+    const char *titles[]={"Shut down","Reboot","Cancel","Exit fullscreen"};
+    for(int k=0;k<3+g_fullscreen;k++){
+        int lower=k>=2;
+        int w=k==2 && !g_fullscreen?236:114;
+        int h=lower?(compact?32:40):(compact?70:100);
+        int left=x+16+((k==1 || (k==2 && g_fullscreen))?122:0);
+        int top=y+(lower?(compact?118:164):(compact?36:48));
+        int cx=left+w/2,cy=top+(compact?24:34);
         g_pm[k]=(Button){.x=left,.y=top,.w=w,.h=h,.enabled=1};
         unsigned accent=k==0?0xff737e:k==1?0x62dcff:0xffffff;
         int hot=g_power_sel==k;
@@ -1220,7 +1226,7 @@ static void draw_power_menu(void)
             unsigned *p=g_screen.px+(size_t)(top+j)*g_screen.w+left+i;
             float d=box_dist(i+.5f-w*.5f,j+.5f-h*.5f,w*.5f,h*.5f,19);
             *p=mix_rgb(*p,hot?accent:C_WHITE,unit(.5f-d)*((hot?.25f:.085f)+.09f*unit(1+d)));
-            if(k==2) continue;
+            if(lower) continue;
             float a=i+left-cx,b=j+top-cy,r=sqrtf(a*a+b*b);
             *p=mix_rgb(*p,accent,unit(23-r)*.92f);
             float l=fabsf(r-10);
@@ -1233,9 +1239,14 @@ static void draw_power_menu(void)
             }
             *p=mix_rgb(*p,0x11203a,unit(1.8f-l));
         }
-        shell_text(cx,top+(k==2?26:83),tr(titles[k]),17,0);
+        const char *title=tr(titles[k]);
+        if(k==3 && lang()==LANG_ZH) {
+            /* The small shell atlas only includes the original power labels. */
+            int tx=cx-ui_measure(title,16,W_BOLD)/2;
+            ui_label(&g_screen,tx,top+h/2-8,w,title,C_WHITE,16,W_BOLD);
+        } else shell_text(cx,top+(lower?h/2+6:compact?62:83),title,k==3?14:17,0);
     }
-    if(t<1) for(int j=0;j<232;j++){
+    if(t<1) for(int j=0;j<rows;j++){
         unsigned *row=g_screen.px+(size_t)(y-4+j)*g_screen.w+x-4;
         for(int i=0;i<276;i++) row[i]=mix_rgb(under[j][i],row[i],t);
     }
@@ -1251,45 +1262,28 @@ static void draw_taskbar(void)
     GlassFlow crest={dock_x.x*g_screen.w-left,TB_APP_W*1.5f,wave,
                      wave*(TB_BTN_H*.28f)};
     lens_flow(left,dy-5,g_screen.w-left*2,TB_BTN_H+10,TB_BTN_H*.46f,0,crest);
-    int hot=g_mouse_x>=12 && g_mouse_x<12+TB_POWER_W && g_mouse_y>=dy && g_mouse_y<dy+TB_BTN_H;
     int cy=y+TASKBAR_H/2;
-    lens(14,cy-20,40,40,20,hot || g_power_menu);
-    if(g_fullscreen) {
-        if(hot && dock_slide.x>.94f) {
-            const char *label=lang()==LANG_ZH?"退出全屏":"Exit fullscreen";
-            int tw=text_w(label,1)+20;
-            glass_panel(&g_screen,12,dy-38,tw,24,8,164,5);
-            text(&g_screen,22,dy-34,label,C_WHITE,1);
-        }
-        /* Windowed mode is always reachable with the pointer. */
-        for(int j=-1;j<=1;j+=2) for(int i=-1;i<=1;i+=2) {
-            int x=34+i*4,yy=cy+j*4;
-            line(&g_screen,x,yy,x+i*6,yy,C_WHITE);
-            line(&g_screen,x,yy,x,yy+j*6,C_WHITE);
-            line(&g_screen,x,yy,x+i*6,yy+j*6,C_WHITE);
-        }
-    } else for(int j=-11;j<=11;j++) for(int i=-11;i<=11;i++) {
-        if((unsigned)(cy+j)>=(unsigned)g_screen.h) continue;
-        float r=sqrtf(i*i+j*j);
-        float coverage=(j<0 && abs(i)<5)?0:unit(1.65f-fabsf(r-8.5f));
-        if(abs(i)<=1 && j>=-11 && j<=0) coverage=1;
-        unsigned *p=g_screen.px+(size_t)(cy+j)*g_screen.w+34+i;
-        *p=mix_rgb(*p,C_WHITE,coverage);
-    }
-
-    /* app buttons: icon only, the title shows in a tooltip while hovering */
     layout_taskbar();
-    for (int i = 0; i < g_ntb; i++) {
-        Button b = g_tb[i];
-        int active = g_active && g_active == g_apps[i];
-        int hot = (g_mouse_x >= b.x && g_mouse_x < b.x + b.w &&
-                   g_mouse_y >= b.y && g_mouse_y < b.y + b.h);
-        int id=0;
-        while(id<N_DESK && strcmp(g_desk_items[id].app_id,g_apps[i]->id)) id++;
-        float lift=dock_lift[i].x;
+    int sep=g_home.x+g_home.w+7;
+    rect_alpha(&g_screen,sep,dy+9,1,TB_BTN_H-18,C_WHITE,112);
+
+    /* The H shares the app icon compositor but has no client window. */
+    for(int i=-1;i<g_ntb;i++) {
+        int home=i<0;
+        Button b=home?g_home:g_tb[i];
+        int active=home?g_power_menu:g_active==g_apps[i];
+        int hot=!g_power_menu && ui_button_hit(&b,g_mouse_x,g_mouse_y);
+        int id=TILE_POWER;
+        if(!home) {
+            id=0;
+            while(id<N_DESK && strcmp(g_desk_items[id].app_id,g_apps[i]->id)) id++;
+            if(id==N_DESK) continue;
+        }
+        float lift=home?home_lift.x:dock_lift[i].x;
         int size=(b.w<b.h?b.w:b.h)-10+roundf(12*lift);
-        if(id<N_DESK) tile(id,b.x+(b.w-size)/2,b.y+(b.h-size)/2-roundf(10*lift),size,2);
-        int index=window_index(g_apps[i]);
+        tile(id,b.x+(b.w-size)/2,b.y+(b.h-size)/2-roundf(10*lift),size,2);
+        if(home && active) rect_round(&g_screen,b.x+b.w/2-7,b.y+b.h,14,3,1,0xbaf6ff);
+        int index=home?-1:window_index(g_apps[i]);
         if(index>=0) {
             int mini=windows[index].minimized;
             int len=active?14:mini?9:5;
@@ -1297,17 +1291,17 @@ static void draw_taskbar(void)
         }
         /* tooltip with the window title */
         if (hot && lift>.88f) {
-            int tw = text_w(g_apps[i]->title, 1) + 16;
+            int tw = text_w(b.label, 1) + 16;
             int tx = b.x + b.w / 2 - tw / 2;
             if (tx < 4) tx = 4;
             if (tx + tw > g_screen.w - 4) tx = g_screen.w - 4 - tw;
             glass_panel(&g_screen, tx, b.y - 38, tw, 22, 6, 160, 5);
-            text(&g_screen, tx + 8, b.y - 33, g_apps[i]->title, theme.text, 1);
+            text(&g_screen, tx + 8, b.y - 33, b.label, C_WHITE, 1);
         }
     }
 
     draw_tasks();
-    if(g_screen.w>=640) {
+    if(g_screen.w>=640 && left>=106) {
         char buf[32];
         int hh,mm,ss,yy,mo,dd,wd;
         sys_now(&yy,&mo,&dd,&hh,&mm,&ss,&wd);
@@ -1476,14 +1470,14 @@ void gui_event(const Event *e)
         g_cursor_seen = 1;
         if(dragging) {place_drag(e->x,e->y);return;}
         edge_motion(e->y);
-        if(g_fullscreen && dock_target(e->y) && !g_mouse_down) {
+        if(g_fullscreen && !g_power_menu && dock_target(e->y) && !g_mouse_down) {
             pending_pointer=dock_pending=1;
             if(!dock_rows || !saved_h) g_dirty=1;
             return;
         }
         if (g_power_menu) {
             g_power_sel = -1;
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < 3+g_fullscreen; i++)
                 if (ui_button_hit(&g_pm[i], e->x, e->y)) g_power_sel = i;
             g_dirty = 1;
             return;
@@ -1539,36 +1533,20 @@ void gui_event(const Event *e)
         g_mouse_y = e->y;
         g_mouse_down = 1;
 
-        /* the shutdown menu is modal */
+        /* Consume both halves of a menu click, including a click outside
+         * the panel. Do not send the release to the underlying program. */
         if (g_power_menu) {
-            for (int i = 0; i < 3; i++) {
-                if (ui_button_hit(&g_pm[i], e->x, e->y)) {
-                    g_power_menu = 0;
-                    g_power_sel = -1;
-                    g_dirty = 1;
-                    if (i == 0) do_power(0);
-                    else if (i == 1) do_power(1);
-                    return;
-                }
+            g_power_menu=0;
+            g_power_sel=-1;
+            g_dirty=1;
+            for(int i=0;i<3+g_fullscreen;i++) {
+                if(!ui_button_hit(&g_pm[i],e->x,e->y)) continue;
+                if(i<2) do_power(i);
+                else if(i==3) wm_set_fullscreen(0);
+                break;
             }
-            /* click outside the menu closes it */
-            g_power_menu = 0;
-            g_power_sel = -1;
-            g_dirty = 1;
+            dock_press=1;
             return;
-        }
-
-        /* power button */
-        {
-            int py = g_screen.h - TASKBAR_H;
-            int bx = 12, by = py + (TASKBAR_H - TB_BTN_H) / 2;
-            if (!g_fullscreen && e->x >= bx && e->x < bx + TB_POWER_W &&
-                e->y >= by && e->y < by + TB_BTN_H) {
-                g_power_menu = 1;
-                g_power_sel = -1;
-                g_dirty = 1;
-                return;
-            }
         }
 
         if (!g_active) {
@@ -1673,7 +1651,7 @@ void gui_event(const Event *e)
         break;
 
     case EV_WHEEL:
-        if(g_fullscreen && dock_target(e->y)) return;
+        if(g_power_menu || (g_fullscreen && dock_target(e->y))) return;
         if (g_active) {
             Event ce = *e;
             ce.x = e->x - client_x();
@@ -1688,9 +1666,12 @@ void gui_event(const Event *e)
             wm_open("command");
             return;
         }
-        if (g_power_menu && (e->key == K_ESC || e->key == K_ENTER)) {
+        if (g_power_menu) {
+            if(e->key!=K_ESC && e->key!=K_ENTER && e->key!=K_F11) break;
             g_power_menu = 0;
             g_power_sel = -1;
+            if(e->key==K_F11 && g_active) wm_set_fullscreen(!g_fullscreen);
+            else edge_motion(g_mouse_y);
             g_dirty = 1;
             break;
         }
@@ -2012,7 +1993,7 @@ int gui_frame_to(unsigned now_ms,unsigned *drag_target)
         motion_step(now_ms);
         paint_dock();
         draw_cursor();
-        if(g_fullscreen || before.x<160 || g_mouse_x<160)
+        if(g_fullscreen)
             band=(GuiDamage){0,g_screen.h-dock_rows,g_screen.w,dock_rows};
         damage[0]=combine_damage(band,old_dock);
         damage[1]=combine_damage(before,cursor_bounds());

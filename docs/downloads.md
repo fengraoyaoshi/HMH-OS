@@ -4,7 +4,7 @@ Open **Downloads** from the Dock, type a direct file URL and press Enter. A host
 
 ## Send long links from Windows
 
-1. Install 64-bit QEMU with GTK in `Program Files\qemu`. Download the x86-64 ISO and the optional Windows launcher from the [same release](https://github.com/fengraoyaoshi/HMH-OS/releases/tag/v0.3.5). Keep their original filenames in one folder.
+1. Install 64-bit QEMU with GTK in `Program Files\qemu`. Download the x86-64 ISO and the optional Windows launcher from the [same release](https://github.com/fengraoyaoshi/HMH-OS/releases/tag/v0.3.6). Keep their original filenames in one folder.
 2. Double-click the launcher. It verifies the ISO digest and starts a VM with 3 GiB of RAM and a persistent virtual disk. The launcher is unsigned. Its [source](../tools/windows/Live.cs) and [build script](../tools/windows/Build.ps1) are included.
 3. Paste a URL into the Windows text box and click **Send link**. Open Downloads in HMH OS. If the field already contains text, press Ctrl+V inside Downloads to replace it with the last link sent.
 4. Review the address and click **Download**. Choose **Open folder** to view files inside the guest.

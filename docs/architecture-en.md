@@ -115,7 +115,7 @@ See [the current tests and measurement procedure](performance.md). The earlier [
 
 Each app owns one window. Drag its title bar to move it or double-click to maximize within the desktop. Yellow or **Alt+M** minimizes, green or **F11** enters fullscreen, and red or **Alt+F4** closes. **Alt+Tab** cycles through running apps. Clicking the active Dock icon minimizes its window. Clicking again restores it.
 
-The [Dock](../gui/taskbar.inc) expands to show background clients with a green dot and minimized clients with an amber dash. On narrow displays the running indicators stay under the pinned icons. Fullscreen gives the app the entire canvas. Move the pointer to the last row of pixels to slide the Dock over the content. Move above the Dock to retract it. The left button returns to windowed mode. The overlay uses a saved strip of pixels to redraw the moving glass without resizing the client.
+The [Dock](../gui/taskbar.inc) expands to show background clients with a green dot and minimized clients with an amber dash. On narrow displays the running indicators stay under the pinned icons. Fullscreen gives the app the entire canvas. Move the pointer to the last row of pixels to slide the Dock over the content. Move above the Dock to retract it. Select the H at the left end of the Dock to shut down, restart or exit fullscreen. The overlay uses a saved strip of pixels to redraw the moving glass without resizing the client.
 
 Hidden windows keep their state and receive ticks. The compositor filters their invalidations, drains media notifications and restores the foreground context before dispatching input. Each window remembers its own fullscreen state. Run `make window-test` for the [lifecycle, pointer and screen-edge tests](../tests/windows.c).
 

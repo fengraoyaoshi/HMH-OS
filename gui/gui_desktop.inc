@@ -26,7 +26,9 @@ enum DesktopIcon {
     TILE_WEB,
 #endif
     TILE_FILES,
-    TILE_READER, TILE_MANUAL, TILE_SETTINGS, TILE_APPS, TILE_DOWNLOADS, TILE_README, TILE_COUNT
+    TILE_READER, TILE_MANUAL, TILE_SETTINGS, TILE_APPS, TILE_DOWNLOADS, TILE_README, TILE_COUNT,
+    /* The H glyph belongs to the Dock, never to the desktop grid. */
+    TILE_POWER=TILE_COUNT, ICON_COUNT
 };
 
 static const DesktopItem g_desk_items[TILE_COUNT] = {

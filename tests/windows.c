@@ -112,8 +112,23 @@ int main(void)
     a->init=start;a->close=stop;a->tick=notify;a->draw=paint;a->event=input;
     wm_open("clock");settle();active("clock");
     click(951,37);settle();edge();
+    /* The first slot is the H. It stays separate from the pinned apps,
+     * including when the background shelf extends and in fullscreen. */
+    int home=w/2-32*g_napps-4,clock=home+72;
     move(480,h-1);settle();click(34,h-44);settle();
-    assert(!wm_fullscreen());
+    assert(wm_fullscreen());
+    int saved=presses;
+    click(home,h-44);settle();
+    assert(wm_fullscreen());
+    click(home+34,h-132);settle();
+    assert(!wm_fullscreen() && presses==saved);
+    click(home,h-44);settle();
+    click(500,130);settle();
+    assert(presses==saved);
+    click(home,h-44);settle();
+    key(K_ESC,0);settle();active("clock");
+    click(500,130);settle();
+    assert(presses==saved+2);
     move(490,h-44);settle();
     click(925,37);settle();active(NULL);
     assert(wm_minimized("clock") && !stopped);
@@ -121,11 +136,13 @@ int main(void)
     elapsed+=300;event(EV_TICK,0,0,0,0);
     assert(ticks>0 && !gui_animating() && painted==count);
     /* One task occupies a 132 px slot after the pinned icons. */
-    click(w/2+32*g_napps,h-44);settle();active("clock");
+    click(home-73,h-44);settle();active(NULL);
+    click(home-73+95,h-132);settle();active(NULL);
+    click(w/2+32*g_napps+36,h-44);settle();active("clock");
     assert(!wm_minimized("clock") && started==1);
-    click(w/2-32*g_napps+32,h-44);settle();active(NULL);
+    click(clock,h-44);settle();active(NULL);
     assert(wm_minimized("clock"));
-    click(w/2-32*g_napps+32-73,h-44);settle();active("clock");
+    click(clock-73,h-44);settle();active("clock");
     assert(!wm_minimized("clock") && started==1 && !stopped);
     wm_open("calendar");settle();
     key(K_F11,0);settle();active("calendar");
@@ -147,7 +164,7 @@ int main(void)
     assert(started==1 && stopped==1);
     key(K_TAB,MOD_ALT);settle();active("calendar");
     assert(wm_fullscreen());wm_close_window();settle();active(NULL);
-    puts("PASS: minimize/restore, task switch, hidden ticks, cursor patches and edge reveal at 640x480, 1024x640, 2560x1440");
+    puts("PASS: Dock power, fullscreen menu exit, minimize/restore, task switch, hidden ticks, cursor patches and edge reveal at 640x480, 1024x640, 2560x1440");
     free(pixels);
     return 0;
 }

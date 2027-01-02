@@ -322,6 +322,15 @@ static unsigned symbol_color(int id,float x,float y,unsigned base)
     unsigned white=0xfaffff, ink=0x13294c;
     float ax=fabsf(x),ay=fabsf(y);
     switch(id) {
+    case TILE_POWER: {
+        /* A frosted H with a shallow wave across its crossbar. */
+        float stem=box_dist(ax-19,y,7,29,4);
+        float bridge=box_dist(x,y+2.8f*sinf(x*.085f),20,6,2);
+        float edge=fminf(stem,bridge);
+        if(edge<0) return mix_rgb(white,0xbbeaff,unit((y+6)/42));
+        if(edge<3 && y>0) return mix_rgb(base,0x102c78,.30f*(1-edge/3));
+        break;
+    }
     case TILE_CLOCK: /* clock */
         if (r<35) {
             if (r>32) return 0xb9e1ff;
@@ -406,7 +415,7 @@ enum { SMALL_EDGE=64, SMALL_COUNT=TILE_COUNT*3, LARGE_COUNT=TILE_COUNT*2 };
 static unsigned small_pixels_cache[SMALL_COUNT][SMALL_EDGE*SMALL_EDGE];
 static unsigned large_pixels_cache[LARGE_COUNT][TILE_MAX*TILE_MAX];
 static IconCache icon_bank[SMALL_COUNT+LARGE_COUNT];
-static IconCache *pinned_icons[TILE_COUNT];
+static IconCache *pinned_icons[ICON_COUNT];
 static IconCache *icon_entry(int id,int size,int stamp)
 {
     static unsigned generation;
@@ -431,7 +440,8 @@ static IconCache *icon_entry(int id,int size,int stamp)
 }
 static void tile(int id,int x,int y,int s,int slot)
 {
-    static const unsigned pal[TILE_COUNT][2]={
+    static const unsigned pal[ICON_COUNT][2]={
+        [TILE_POWER]={0x15c9f3,0x4441cd},
         [TILE_CLOCK]={0x496483,0x091535}, [TILE_CALENDAR]={0xff9179,0xee2251},
 #ifdef HMH_WAVE
         [TILE_WEB]={0x59d5ff,0x184de6},
