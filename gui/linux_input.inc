@@ -7,6 +7,8 @@ typedef struct {
     dev_t device;
     struct input_absinfo ax,ay;
     int abs_changed,dx,dy,wheel;
+    int rem_x,rem_y,last_speed;
+    int batch,pending_move;
     unsigned modifiers,buttons,next_buttons;
 } InputNode;
 static InputNode inputs[INPUT_LIMIT];
@@ -152,21 +154,43 @@ static void input_key(InputNode *n,int code,int value,unsigned now)
     Event key={.type=EV_KEY,.now_ms=now,.key=k,.mods=mods};
     gui_event(&key);
 }
+/* Keep fractional motion per device so 1-count reports from a high
+ * polling-rate mouse still add up. Tablet coordinates are never scaled. */
+static int scale_axis(int delta,int percent,int *remainder)
+{
+    int scaled=delta*percent+*remainder;
+    *remainder=scaled%100;
+    return scaled/100;
+}
+static void flush_motion(InputNode *n,unsigned now)
+{
+    if(n->pending_move) pointer_event(EV_MOUSE_MOVE,0,0,now);
+    n->pending_move=0;
+}
 /* A report may put BTN_LEFT before X/Y. Dispatch its final position first
  * so a click and the visible pointer always use the same coordinates. */
 static void input_report(InputNode *n,unsigned now)
 {
     if(mouse_keys && (n->abs_changed || n->dx || n->dy || n->wheel || n->buttons!=n->next_buttons))
         gui_pointer_report();
+    DesktopPrefs pref=desktop_preferences();
+    int ox=ptr_x,oy=ptr_y;
+    if(n->last_speed!=pref.speed || n->abs_changed) {
+        n->rem_x=n->rem_y=0;
+        n->last_speed=pref.speed;
+    }
     if(n->abs_changed) {
         ptr_x=axis_position(&n->ax,g_fb_w);
         ptr_y=axis_position(&n->ay,g_fb_h);
     } else {
-        ptr_x=pointer_limit((int64_t)ptr_x+n->dx,g_fb_w);
-        ptr_y=pointer_limit((int64_t)ptr_y+n->dy,g_fb_h);
+        ptr_x=pointer_limit((int64_t)ptr_x+scale_axis(n->dx,pref.speed,&n->rem_x),g_fb_w);
+        ptr_y=pointer_limit((int64_t)ptr_y+scale_axis(n->dy,pref.speed,&n->rem_y),g_fb_h);
+        if((!ptr_x && n->rem_x<0) || (ptr_x==g_fb_w-1 && n->rem_x>0)) n->rem_x=0;
+        if((!ptr_y && n->rem_y<0) || (ptr_y==g_fb_h-1 && n->rem_y>0)) n->rem_y=0;
     }
-    if(n->abs_changed || n->dx || n->dy) pointer_event(EV_MOUSE_MOVE,0,0,now);
-    if(n->wheel) pointer_event(EV_WHEEL,0,-n->wheel,now);
+    if(ptr_x!=ox || ptr_y!=oy) n->pending_move=1;
+    if(!n->batch || n->wheel || n->buttons!=n->next_buttons) flush_motion(n,now);
+    if(n->wheel) pointer_event(EV_WHEEL,0,pref.reverse?n->wheel:-n->wheel,now);
     commit_buttons(n,now);
     n->abs_changed=n->dx=n->dy=n->wheel=0;
 }
@@ -179,6 +203,8 @@ static void input_record(InputNode *n,const struct input_event *ev,unsigned now)
 {
     int type=ev->type,code=ev->code,v=ev->value;
     if(type==EV_SYN && code==SYN_DROPPED) {
+        flush_motion(n,now);
+        n->rem_x=n->rem_y=0;
         n->dropped=1;
         n->modifiers=n->next_buttons=0;
         n->abs_changed=n->dx=n->dy=n->wheel=0;
@@ -200,7 +226,7 @@ static void input_record(InputNode *n,const struct input_event *ev,unsigned now)
         if(bit) {
             if(v) n->next_buttons|=bit;
             else n->next_buttons&=~bit;
-        } else if(n->keyboard) input_key(n,code,v,now);
+        } else if(n->keyboard) {flush_motion(n,now);input_key(n,code,v,now);}
     } else if(type==EV_ABS && n->absolute) {
         if(code==ABS_X) {n->ax.value=v;n->abs_changed=1;}
         if(code==ABS_Y) {n->ay.value=v;n->abs_changed=1;}
@@ -217,7 +243,12 @@ static int input_read(InputNode *n,unsigned now)
         ssize_t bytes=read(n->fd,batch,sizeof batch);
         if(bytes<0) return errno==EAGAIN || errno==EINTR;
         if(!bytes || (size_t)bytes%sizeof *batch) return 0;
+        /* Collapse adjacent motion within one read. Preserve the final
+         * coordinate at each keyboard, button and scroll boundary. */
+        n->batch=1;
         for(size_t j=0;j<(size_t)bytes/sizeof *batch;j++) input_record(n,batch+j,now);
+        flush_motion(n,now);
+        n->batch=0;
         if((size_t)bytes<sizeof batch) break;
     }
     return 1;

@@ -13,6 +13,7 @@
 #include "gui.h"
 #include "pixels.h"
 #include "scanout.h"
+#include "frame_clock.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -27,6 +28,7 @@
 #include <sys/inotify.h>
 #include <sys/mman.h>
 #include <time.h>
+#include <termios.h>
 #include <unistd.h>
 
 /* KMS ioctls come straight from the kernel uapi headers (no libdrm).
@@ -279,11 +281,11 @@ static size_t g_fb_line;
 /* native panel size: preferred DRM mode, or the fbdev resolution */
 static int g_panel_w, g_panel_h;
 
-static unsigned now_ms(void)
+static uint64_t now_ns(void)
 {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (unsigned)(ts.tv_sec * 1000u + ts.tv_nsec / 1000000u);
+    return (uint64_t)ts.tv_sec*1000000000ull+ts.tv_nsec;
 }
 
 /* one status line on the serial console (best effort: the GUI normally
@@ -1268,16 +1270,30 @@ int main(int argc, char **argv)
         for (;;) sleep(3600);
     }
 
+    /* evdev owns the keyboard while the desktop is active. The virtual
+     * console must not send Ctrl+C to the compositor as well as the PTY. */
+    struct termios saved_console;
+    int console=tty>=0?tty:STDIN_FILENO;
+    int have_term=tcgetattr(console,&saved_console)==0;
+    if(have_term) {
+        struct termios raw=saved_console;
+        raw.c_lflag&=~(ISIG|ECHO|ICANON);
+        raw.c_iflag&=~(IXON|IXOFF);
+        have_term=tcsetattr(console,TCSAFLUSH,&raw)==0;
+    }
     const int vm_pointer=getenv("HMH_VM_2K")!=NULL;
-    unsigned last_tick=0,last_draw=0,last_scan=now_ms();
+    FrameClock frame={0};
+    unsigned last_tick=0,last_scan=(unsigned)(now_ns()/1000000);
     pointer_center(last_scan);
     for (;;) {
-        struct pollfd pfd[INPUT_LIMIT+2];
+        struct pollfd pfd[INPUT_LIMIT+3];
         int n=input_count;
         for(int j=0;j<n;j++) pfd[j]=(struct pollfd){.fd=inputs[j].fd,.events=POLLIN};
 
         int input_n=n;
         if(watch>=0) pfd[n++]=(struct pollfd){.fd=watch,.events=POLLIN};
+        int shell=command_fd(),shell_slot=n;
+        if(shell>=0) pfd[n++]=(struct pollfd){.fd=shell,.events=POLLIN};
         /* A completed video frame wakes the WM even between timer ticks. */
 #ifdef HMH_WAVE
         int media_fd=wave_notification_fd();
@@ -1291,21 +1307,18 @@ int main(int argc, char **argv)
 
         /* WebSocket progress must not depend on keyboard/mouse activity.
            Subtract rendering and KMS flip time from the next deadline. */
-        unsigned period = 1000u / (disp_hz() > 0 ? disp_hz() : 60);
-        unsigned elapsed = now_ms() - last_tick;
-        unsigned tick_period=gui_tick_period(period);
-        int web=tick_period==period;
-        int wait=elapsed>=tick_period?0:(int)(tick_period-elapsed);
-        if(gui_animating()) {
-            unsigned age=now_ms()-last_draw;
-            /* Keep application timers independent of the VM drag deadline. */
-            unsigned limit=vm_pointer && gui_dragging()?8u:period;
-            int next=age>=limit?0:(int)(limit-age);
-            if(next<wait) wait=next;
-        }
-        int r = poll(pfd, (nfds_t)n, wait);
-        unsigned t = now_ms();
+        unsigned hz=disp_hz();
+        unsigned tick_period=gui_tick_period(1000u/hz);
+        uint64_t before=now_ns();
+        unsigned elapsed=(unsigned)(before/1000000)-last_tick;
+        uint64_t timer=elapsed>=tick_period?0:(tick_period-elapsed)*1000000ull;
+        uint64_t wait=frame_wait(frame,before,timer,gui_animating());
+        struct timespec timeout={.tv_sec=wait/1000000000,.tv_nsec=wait%1000000000};
+        int r=ppoll(pfd,(nfds_t)n,&timeout,NULL);
+        uint64_t stamp=now_ns();
+        unsigned t=(unsigned)(stamp/1000000);
         int frame_ready=r>0 && media_fd>=0 && (pfd[n-1].revents&POLLIN);
+        if(r>0 && shell>=0 && pfd[shell_slot].revents) command_pump();
         if(r>0) input_dispatch(pfd,input_n,t);
         /* No periodic open/close of non-pointer HID nodes. Keep polling
            as a fallback when the directory cannot be watched. */
@@ -1338,6 +1351,7 @@ int main(int argc, char **argv)
         /* the Settings app can change the render resolution at runtime */
         if (disp_generation() != g_disp_gen) {
             if(!display_setup()) {
+                if(have_term) tcsetattr(console,TCSAFLUSH,&saved_console);
                 if(tty>=0) ioctl(tty,KDSETMODE,KD_TEXT);
                 return 1;
             }
@@ -1349,11 +1363,7 @@ int main(int argc, char **argv)
         /* frame rate cap, so that a high refresh setting actually redraws faster */
         {
             int fast_drag=vm_pointer && gui_dragging();
-            unsigned interval=fast_drag?8u:period;
-            /* A 120 Hz input stream can straddle a millisecond boundary.
-             * Do not wait a further timer quantum for an early report. */
-            if(fast_drag && r>0 && interval>1) interval--;
-            if ((unsigned)(t-last_draw)>=interval || (!fast_drag && (frame_ready || (web && last_tick==t && last_draw!=t)))) {
+            if(stamp>=frame.next || frame_ready) {
                 unsigned *back=NULL;
 #ifndef HMH_HOST
                 if(allow_video_scanout && g_drm_active && !g_drm.flip_broken &&
@@ -1362,7 +1372,7 @@ int main(int argc, char **argv)
 #endif
                 int direct=gui_video_scanout(t,back);
                 if(direct>0) {
-                    last_draw=t;
+                    frame_issued(&frame,stamp,disp_hz());
                     static int reported;
                     if(!reported) {
                         gui_log("gui: first native fullscreen video frame %dx%d\n",g_lw,g_lh);
@@ -1378,7 +1388,7 @@ int main(int argc, char **argv)
 #endif
                     int drawn=gui_frame_to(t,target);
                     if(drawn) {
-                        last_draw=t;
+                        frame_issued(&frame,stamp,disp_hz());
                         fb_present(drawn==2);
                     }
                 }
@@ -1387,6 +1397,7 @@ int main(int argc, char **argv)
         if (gui_should_quit()) break;
     }
 
+    if(have_term) tcsetattr(console,TCSAFLUSH,&saved_console);
     if (tty >= 0) ioctl(tty, KDSETMODE, KD_TEXT);
     return 0;
 }

@@ -116,6 +116,8 @@ static void dock_anchor(App *app)
         anchor_y=g_screen.h-TASKBAR_H/2;
         return;
     }
+    anchor_x=g_screen.w/2;
+    anchor_y=g_screen.h-TASKBAR_H/2;
 }
 void wm_minimize(void)
 {

@@ -54,7 +54,7 @@ static float zoom_from, zoom_to, openness;
 static int intro_pending, intro_running;
 static unsigned intro_start;
 static float reveal[N_DESK];
-static unsigned under_cursor[17][12];
+static unsigned under_cursor[34][24];
 static int saved_x, saved_y, saved_w, saved_h;
 
 /* Restore only the strip beneath Dock icons and their tooltips. */

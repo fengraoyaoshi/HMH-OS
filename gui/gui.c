@@ -483,45 +483,20 @@ int g_lang_current = LANG_EN;
 
 void set_lang(int l) { g_lang_current = (l == LANG_ZH) ? LANG_ZH : LANG_EN; }
 
+#include "preferences.inc"
+
 void lang_save(void)
 {
-#ifndef HMH_HOST
-    const char *paths[] = { "/data/hmh/lang", "/etc/lang", 0 };
-#else
-    const char *paths[] = { "lang.txt", 0 };
-#endif
-    for (int i = 0; paths[i]; i++) {
-        FILE *f = fopen(paths[i], "w");
-        if (f) { fputs(g_lang_current == LANG_ZH ? "zh\n" : "en\n", f); fclose(f); return; }
-#ifndef HMH_HOST
-        if (i == 0) {
-            /* create the directory once, then retry */
-            mkdir("/data/hmh", 0755);
-            f = fopen(paths[i], "w");
-            if (f) { fputs(g_lang_current == LANG_ZH ? "zh\n" : "en\n", f); fclose(f); return; }
-        }
-#endif
-    }
+    write_pref(PREF_PATH("lang"),lang()==LANG_ZH?"zh\n":"en\n",WRITE_LANG);
 }
-
 static void lang_load(void)
 {
+    char buf[16];
+    int ok=read_pref(PREF_PATH("lang"),buf,sizeof buf);
 #ifndef HMH_HOST
-    const char *paths[] = { "/data/hmh/lang", "/etc/lang", 0 };
-#else
-    const char *paths[] = { "lang.txt", 0 };
+    if(!ok) ok=read_pref("/etc/lang",buf,sizeof buf);
 #endif
-    for (int i = 0; paths[i]; i++) {
-        FILE *f = fopen(paths[i], "r");
-        if (!f) continue;
-        char buf[8] = "";
-        if (fgets(buf, sizeof buf, f)) {
-            if (buf[0] == 'z') set_lang(LANG_ZH);
-            else set_lang(LANG_EN);
-        }
-        fclose(f);
-        return;
-    }
+    set_lang(ok && (!strcmp(buf,"zh\n") || !strcmp(buf,"zh"))?LANG_ZH:LANG_EN);
 }
 
 /* ---- 16x16 font ---- */
@@ -907,12 +882,8 @@ int sys_uptime_seconds(void)
     if (!start) start = time(NULL);
     return (int)(time(NULL) - start);
 #else
-    FILE *f = fopen("/proc/uptime", "r");
-    if (!f) return 0;
-    double up = 0;
-    if (fscanf(f, "%lf", &up) != 1) up = 0;
-    fclose(f);
-    return (int)up;
+    struct timespec up;
+    return clock_gettime(CLOCK_BOOTTIME,&up)==0?(int)up.tv_sec:0;
 #endif
 }
 
@@ -1442,8 +1413,7 @@ void gui_resize(Canvas *screen)
 
 void gui_init(Canvas *screen)
 {
-    theme_dark();
-    theme_accent(RGB(0, 190, 220));
+    desktop_load();
     lang_load();
     panel_w=screen->w;
     panel_h=screen->h;
@@ -1714,6 +1684,10 @@ void gui_event(const Event *e)
         break;
 
     case EV_KEY:
+        if(!g_active && !g_power_menu && !e->mods && e->key=='`') {
+            wm_open("command");
+            return;
+        }
         if (g_power_menu && (e->key == K_ESC || e->key == K_ENTER)) {
             g_power_menu = 0;
             g_power_sel = -1;
@@ -1749,9 +1723,11 @@ void gui_event(const Event *e)
 }
 
 static unsigned g_pointer_reports;
+int gui_keyboards(void) {return g_input_kbd;}
+int gui_pointers(void) {return g_input_mouse;}
 void gui_set_input(int keyboards, int pointers)
 {
-    if(g_mouse_keys) g_dirty=1;
+    if(g_mouse_keys || g_input_kbd!=keyboards || g_input_mouse!=pointers) g_dirty=1;
     g_input_kbd = keyboards;
     g_input_mouse = pointers;
 }
@@ -1813,19 +1789,21 @@ static void draw_cursor(void)
 {
     saved_h=0;
     if (!g_cursor_seen || (g_fullscreen && !wm_dock_visible() && g_active && !strcmp(g_active->id,"wave") && wave_hide_pointer())) return;
-    int cx = g_mouse_x, cy = g_mouse_y;
+    int cx = g_mouse_x, cy = g_mouse_y, scale=prefs.scale;
     if(cursor_patch_ok() && (!zoom || transition_ready) && (unsigned)cx<(unsigned)g_screen.w && (unsigned)cy<(unsigned)g_screen.h){
         saved_x=cx; saved_y=cy;
-        saved_w=g_screen.w-cx<12?g_screen.w-cx:12;
-        saved_h=g_screen.h-cy<17?g_screen.h-cy:17;
+        saved_w=g_screen.w-cx<12*scale?g_screen.w-cx:12*scale;
+        saved_h=g_screen.h-cy<17*scale?g_screen.h-cy:17*scale;
         for(int i=0;i<saved_h;i++)
             memcpy(under_cursor[i],g_screen.px+(size_t)(cy+i)*g_screen.w+cx,saved_w*4);
     }
     for (int r = 0; r < 17; r++) {
         const char *row = g_cursor_shape[r];
         for (int i = 0; row[i]; i++) {
-            if (row[i] == 'K') px(&g_screen, cx + i, cy + r, RGB(10, 12, 18));
-            else if (row[i] == 'W') px(&g_screen, cx + i, cy + r, RGB(245, 248, 255));
+            if(row[i]==' ') continue;
+            unsigned ink=row[i]=='K'?RGB(10,12,18):RGB(245,248,255);
+            if(scale==1) px(&g_screen,cx+i,cy+r,ink);
+            else rect(&g_screen,cx+i*2,cy+r*2,2,2,ink);
         }
     }
 }
@@ -1904,40 +1882,23 @@ void disp_resolve(int fb_w, int fb_h, int *w, int *h)
 
 void disp_save(void)
 {
-#ifndef HMH_HOST
-    const char *path = "/data/hmh/display";
-#else
-    const char *path = "display.txt";
-#endif
-    FILE *f = fopen(path, "w");
-    if (!f) {
-#ifndef HMH_HOST
-        mkdir("/data/hmh", 0755);
-        f = fopen(path, "w");
-#endif
-    }
-    if (!f) return;
-    fprintf(f, "%d %d\n", g_disp_mode, g_disp_hz);
-    fclose(f);
+    char line[40];
+    snprintf(line,sizeof line,"%d %d\n",g_disp_mode,g_disp_hz);
+    write_pref(PREF_PATH("display"),line,WRITE_DISPLAY);
 }
-
 static void disp_load(void)
 {
-    if(getenv("HMH_VM_2K")) { g_disp_mode=DISP_NATIVE; g_disp_hz=120; return; }
-#ifndef HMH_HOST
-    const char *path = "/data/hmh/display";
-#else
-    const char *path = "display.txt";
-#endif
-    FILE *f = fopen(path, "r");
-    if (!f) return;
-    int m = DISP_NATIVE, hz = 60;
-    if (fscanf(f, "%d %d", &m, &hz) == 2) {
-        if (m >= 0 && m < DISP_PRESETS)
-            g_disp_mode=m<DISP_NATIVE && disp_preset_h(m)==panel_h ? DISP_NATIVE : m;
-        if (hz == 60 || hz == 90 || hz == 120) g_disp_hz = hz;
-    }
-    fclose(f);
+    /* QHD is a first-boot default. A user's render choice wins on restart. */
+    int vm=getenv("HMH_VM_2K")!=NULL;
+    g_disp_mode=vm?DISP_NATIVE:DISP_AUTO;
+    g_disp_hz=vm?120:60;
+    int m,hz;
+    char line[40],extra;
+    if(!read_pref(PREF_PATH("display"),line,sizeof line) ||
+       sscanf(line,"%2d %3d %c",&m,&hz,&extra)!=2) return;
+    if(m>=0 && m<DISP_PRESETS)
+        g_disp_mode=m<DISP_NATIVE && disp_preset_h(m)==panel_h?DISP_NATIVE:m;
+    if(hz==60 || hz==90 || hz==120) g_disp_hz=hz;
 }
 
 void disp_set_mode(int m)

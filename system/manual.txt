@@ -1,4 +1,4 @@
-HMH OS 0.3.4   /   Live desktop
+HMH OS 0.3.5   /   Live desktop
 
 Double-click an icon, or click its Dock button.
 Drag a window by its title. Double-click the title to maximize it.
@@ -13,7 +13,7 @@ Ctrl+L selects the link. Ctrl+O opens /data/Downloads.
 A completed Alpine Linux .apk offers Install. Other files never launch
 automatically. Completed downloads survive a reboot on an HMH data disk.
 Wired Ethernet uses DHCP. The optional Windows launcher sends long URLs.
-[Get release checksums](https://github.com/fengraoyaoshi/HMH-OS/releases/download/v0.3.4/SHA256SUMS)
+[Get release checksums](https://github.com/fengraoyaoshi/HMH-OS/releases/download/v0.3.5/SHA256SUMS)
 
 Auto keeps a 2560x1440 panel at full resolution. For one-to-one pixels,
 choose Native in Settings / Display. Panel reports the output size.

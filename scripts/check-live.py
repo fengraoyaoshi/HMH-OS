@@ -38,7 +38,7 @@ if b'-----BEGIN CERTIFICATE-----' not in files.get('etc/ssl/certs/ca-certificate
     raise SystemExit('Missing HTTPS trust roots')
 expected.update('usr/share/hmh/' + item for item in (
     'LICENSE', 'NOTICE', 'OFL.txt', 'cjk16.bin', 'fonts/OFL-Arabic.txt',
-    'fonts/han.bin', 'manual.txt'))
+    'fonts/han.bin', 'manual.txt', 'readme.txt'))
 actual = {name for name, content in files.items() if content}
 if actual != expected:
     raise SystemExit(f'Unexpected or missing live files: {actual ^ expected}')

@@ -20,7 +20,7 @@
 #define DEST "/data/Downloads"
 #define CAPACITY 16
 #define ADDRESS 2048
-#define SAMPLE "https://github.com/fengraoyaoshi/HMH-OS/releases/download/v0.3.4/SHA256SUMS"
+#define SAMPLE "https://github.com/fengraoyaoshi/HMH-OS/releases/download/v0.3.5/SHA256SUMS"
 
 enum Stage { QUEUED, START, RUNNING, AGAIN, STOPPING, PAUSED, FAILED, DONE };
 typedef struct {

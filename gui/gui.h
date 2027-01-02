@@ -142,7 +142,9 @@ struct App {
 };
 
 /* app registry --------------------------------------------------- */
-#define MAX_APPS 8
+#define MAX_APPS 9
+int command_fd(void);
+void command_pump(void);
 extern App *g_apps[MAX_APPS];
 extern int g_napps;
 void software_pump(unsigned now);
@@ -183,6 +185,14 @@ const char *sys_hostname(void);
 int  sys_uptime_seconds(void);
 int  sys_input_ready(void);        /* keyboard/mouse devices found */
 void gui_set_input(int keyboards, int pointers);
+int gui_keyboards(void);
+int gui_pointers(void);
+#define ACCENT_COUNT 6
+extern const unsigned desktop_accents[ACCENT_COUNT];
+typedef struct { int light,accent,speed,scale,reverse; } DesktopPrefs;
+DesktopPrefs desktop_preferences(void);
+void desktop_apply(DesktopPrefs preferences);
+int preferences_failed(void);
 void gui_mouse_keys(int enabled);
 void gui_pointer_report(void);
 void sys_now(int *year, int *mon, int *day, int *hour, int *min, int *sec, int *wday);

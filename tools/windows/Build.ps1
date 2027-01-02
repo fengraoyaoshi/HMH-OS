@@ -1,7 +1,7 @@
 param([Parameter(Mandatory=$true)][string]$Directory)
 $ErrorActionPreference = 'Stop'
 $folder = (Resolve-Path -LiteralPath $Directory).Path
-$version = '0.3.4'
+$version = '0.3.5'
 $iso = Join-Path $folder "HMH-OS-$version-x86_64.iso"
 $exe = Join-Path $folder "HMH-OS-$version-Windows.exe"
 $seed = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\assets\storage\HMH-Data.qcow2.gz')).Path

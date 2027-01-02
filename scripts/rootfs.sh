@@ -25,6 +25,7 @@ install -m644 gui/cjk16.bin gui/OFL.txt LICENSE NOTICE "$root/usr/share/hmh/"
 mkdir -p "$root/usr/share/hmh/fonts"
 install -m644 assets/fonts/han.bin "$root/usr/share/hmh/fonts/"
 install -m644 assets/licenses/noto-naskh/OFL.txt "$root/usr/share/hmh/fonts/OFL-Arabic.txt"
+install -m644 system/readme.txt "$root/usr/share/hmh/readme.txt"
 install -m644 system/manual.txt "$root/usr/share/hmh/manual.txt"
 (cd "$root" && find . | sort | cpio -o -H newc) > build/rootfs.cpio
 gzip -nf build/rootfs.cpio

@@ -1,4 +1,6 @@
 #include "gui.h"
+#include "frame_clock.h"
+#include <unistd.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -112,5 +114,43 @@ int main(void) {
     assert(gui_frame_to(20300,copy)==1);
     free(copy);
     puts("PASS: title drag, reversal, screen edges and partial presentation");
+    for(unsigned rate=60;rate<=120;rate+=30) {
+        FrameClock pace={0};
+        for(unsigned i=0;i<rate;i++) frame_issued(&pace,pace.next+(i?20000:0),rate);
+        assert(pace.next>999999900 && pace.next<1000000100);
+        assert(frame_wait(pace,0,9000,1)==9000);
+        assert(frame_wait(pace,pace.next,3000,0)==3000);
+        frame_issued(&pace,4000000000ull,rate);
+        assert(pace.next>4000000000ull);
+    }
+    char dir[]="/tmp/hmh-prefs-XXXXXX";
+    assert(mkdtemp(dir) && chdir(dir)==0);
+    setenv("HMH_TEST_PREFS","1",1);
+    setenv("HMH_VM_2K","1",1);
+    desktop_apply((DesktopPrefs){1,2,150,2,1});
+    disp_set_hz(90);disp_set_mode(DISP_768P);
+    set_lang(LANG_ZH);lang_save();
+    gui_init(&canvas);
+    DesktopPrefs d=desktop_preferences();
+    assert(d.light && d.accent==2 && d.speed==150 && d.scale==2 && d.reverse);
+    assert(disp_mode()==DISP_768P && disp_hz()==90 && lang()==LANG_ZH);
+    send(EV_MOUSE_MOVE,1500,182,20500);gui_frame(20500);
+    send(EV_MOUSE_MOVE,1919,180,20600);gui_frame(20600);
+    GuiDamage patches[2];
+    assert(gui_cursor_damage(patches)==2);
+    assert(patches[0].w==24 && patches[0].h==34 && patches[1].w==1 && patches[1].h==34);
+    FILE *bad=fopen("desktop.txt","w");assert(bad);
+    fputs("v1 0 2 200 8 1\n",bad);fclose(bad);
+    gui_init(&canvas);
+    assert(desktop_preferences().scale==1 && desktop_preferences().speed==100);
+    Event key={.type=EV_KEY,.key=96,.now_ms=21000};
+    gui_event(&key);
+    assert(wm_active_id() && !strcmp(wm_active_id(),"command"));
+    wm_close_window();wm_open("settings");gui_event(&key);
+    assert(wm_active_id() && !strcmp(wm_active_id(),"settings"));
+    wm_close_window();
+    unlink("desktop.txt");unlink("lang.txt");unlink("display.txt");
+    assert(chdir("/")==0 && rmdir(dir)==0);
+    puts("PASS: frame deadlines, desktop settings, cursor damage, Command shortcut");
     free(fb);
 }

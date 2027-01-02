@@ -11,6 +11,8 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
+static DesktopPrefs prefs={0,0,100,1,0};
+DesktopPrefs desktop_preferences(void) {return prefs;}
 static int g_fb_w=1024,g_fb_h=768;
 static int count,reports,mode;
 static Event events[64];
@@ -77,16 +79,30 @@ int main(void)
     feed(0,EV_KEY,KEY_ENTER,1);
     assert(events[count-2].type==EV_MOUSE_DOWN && events[count-1].type==EV_MOUSE_UP);
     feed(2,EV_KEY,KEY_ESC,1);assert(!mode);
+    prefs.speed=50;
+    feed(0,EV_REL,REL_X,1);sync_report(0);assert(ptr_x==512);
+    feed(0,EV_REL,REL_X,1);sync_report(0);assert(ptr_x==513);
+    feed(0,EV_REL,REL_X,-2);sync_report(0);assert(ptr_x==512);
+    prefs.speed=200;prefs.reverse=1;
+    feed(0,EV_REL,REL_X,10);feed(0,EV_REL,REL_WHEEL,1);sync_report(0);
+    assert(ptr_x==532 && events[count-1].delta==1);
+    feed(1,EV_ABS,ABS_X,1100);sync_report(1);assert(ptr_x==1023);
+    prefs.speed=100;
+    pointer_center(99);
     /* Deliver an actual poll batch, then simulate a disconnected device.
      * Do not scan the test host's /dev/input during this test. */
     int pipefd[2];assert(!pipe(pipefd));inputs[0].fd=pipefd[0];
-    struct input_event burst[]={{.type=EV_REL,.code=REL_Y,.value=-40},
+    int before=count;
+    struct input_event burst[]={
+        {.type=EV_REL,.code=REL_Y,.value=-11},{.type=EV_SYN,.code=SYN_REPORT},
+        {.type=EV_REL,.code=REL_Y,.value=-29},{.type=EV_SYN,.code=SYN_REPORT},
         {.type=EV_KEY,.code=BTN_LEFT,.value=1},{.type=EV_SYN,.code=SYN_REPORT}};
     assert(write(pipefd[1],burst,sizeof burst)==sizeof burst);
     struct pollfd fd={.fd=pipefd[0],.events=POLLIN};
     assert(poll(&fd,1,100)==1);
     input_dispatch(&fd,1,100);
     assert(events[count-1].type==EV_MOUSE_DOWN && events[count-1].y==344);
+    assert(count==before+2 && events[before].type==EV_MOUSE_MOVE && events[before].y==344);
     close(pipefd[1]);
     assert(!input_read(&inputs[0],101));close(pipefd[0]);
     puts("PASS: initial cursor, mixed input, report order, modifiers, dropped events, F8 and poll");

@@ -7,6 +7,7 @@
 #ifdef HMH_WAVE
 extern App app_wave;
 #endif
+extern App app_command;
 extern App app_settings;
 extern App app_software;
 extern App app_calendar;
@@ -35,6 +36,7 @@ void apps_register_all(void)
 
 App *app_find(const char *id)
 {
+    if(!strcmp(id,"command")) return &app_command;  /* unpinned */
     for (int i = 0; i < g_napps; i++)
         if (strcmp(g_apps[i]->id, id) == 0) return g_apps[i];
 #ifdef HMH_WAVE

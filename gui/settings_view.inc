@@ -55,7 +55,7 @@ static void check_mark(Canvas *c,int x,int y,unsigned ink)
 }
 static void category_icon(Canvas *c,int id,int x,int y,int size)
 {
-    static const unsigned palette[]={0x607596,0x9862ef,0x347ce5,0x16a780,0x278cef,0xe68731,0x6276df,0xec5575};
+    static const unsigned palette[]={0x607596,0x9862ef,0x347ce5,0x16a780,0x278cef,0xe68731,0x008c9f,0x6276df,0xec5575};
     unsigned b=palette[id],fg=0xffffff;
     int l=x-size/2,t=y-size/2;
     tile_fill(c,l,t,size,size,size/3,b,tint(b,fg,74));
@@ -91,6 +91,11 @@ static void category_icon(Canvas *c,int id,int x,int y,int size)
         for(int i=-5;i<=5;i+=5) {
             rect_round(c,x-6,y+i-1,13,4,2,fg);px(c,x+3,y+i,b);
         } break;
+    case CAT_POINTER:
+        rect_round(c,x-5,y-7,11,15,5,fg);
+        rect_round(c,x-3,y-5,7,11,3,b);
+        rect_round(c,x-1,y-4,3,5,1,fg);
+        break;
     case CAT_ABOUT:
         dot(c,x,y-5,1,fg);rect(c,x-1,y-1,3,8,fg);
         hline(c,x-3,y-1,4,fg);hline(c,x-3,y+6,7,fg);break;
@@ -168,6 +173,12 @@ static int hover_id(const Ui *u,const Settings *s,int x,int y)
     int i=row_hit(u,x,y);
     if(i>=0) return i+1;
     switch(s->cat) {
+    case CAT_POINTER:
+        i=button_index(u->pointer,8,x,y);if(i>=0) return 150+i;
+        break;
+    case CAT_SYSTEM:
+        i=button_index(u->quick,3,x,y);if(i>=0) return 170+i;
+        break;
     case CAT_DISPLAY:
         i=disp_tile_hit(u,x,y);if(i>=0) return 20+i;
         i=disp_hz_hit(u,x,y);if(i>=0) return 30+i;
@@ -255,35 +266,71 @@ static void data_rows(Canvas *c,int x,int y,int w,int pitch,const char **labels,
         if(i) rect_alpha(c,x+pad,y+i*pitch,w-2*pad,1,theme.text,39);
     }
 }
+static void usage_track(Canvas *c,int x,int y,int w,int height,int used,unsigned ink)
+{
+    rect_round(c,x,y,w,height,height/2,edge_color());
+    int fill=(w*used+50)/100;
+    if(fill>0) rect_round(c,x,y,fill,height,smaller(height,fill)/2,ink);
+}
 static void overview(Canvas *c,const Ui *u,const Settings *s)
 {
     const Info *n=&s->info;
-    int x=u->content_x,y=u->content_y,w=u->content_w,room=u->card_h+u->card_y-y;
-    char up[48],procs[24],id[176];
+    int x=u->content_x,y=u->content_y,w=u->content_w,h=u->banner_h;
+    int wide=w>=580,zh=lang()==LANG_ZH;
+    char up[48],procs[24],id[176],render[40],disk[40],ram[40];
     fmt_uptime(up,sizeof up,n->uptime);
     snprintf(procs,sizeof procs,"%d",n->procs);
     snprintf(id,sizeof id,"%s    /    %s",n->host,n->arch);
-    int gap=room<300?10:18;
-    int wide=w>=600;
-    int h=smaller(210,room*(wide?39:26)/100);
+    int gap=w<520?6:12;
     landscape(c,x,y,w,h,smaller(22,h/4),-1);
-    int pad=h<90?16:28;
-    int fs=h<90?20:h<140?28:36;
-    label_at(c,x+pad,y+h/2-fs/3,w-2*pad,"HMH OS",0xffffff,fs,1,0);
-    label_at(c,x+pad,y+h/2+fs/2+7,w-2*pad,id,0xf0faff,h<90?12:16,0,0);
-    y+=h+gap;
-    int pitch=smaller(58,(room-h-2*gap)/(wide?4:8));
-    int col=wide?(w-gap)/2:w;
-    const char *names[]={"Hostname","Kernel","Architecture","Build","Uptime","Processes","Date","Time"};
-    const char *revision=strstr(n->build,"#");
-    char build[80];
-    if(revision) {
-        size_t len=strcspn(revision," ");
-        snprintf(build,sizeof build,"%.*s  %s",(int)smaller((int)len,16),revision,strstr(revision,"PREEMPT")?"PREEMPT":"");
-    } else snprintf(build,sizeof build,"%.46s",n->build);
-    const char *vals[]={n->host,n->kernel,n->arch,build,up,procs,n->date,n->clock};
-    data_rows(c,x,y,col,pitch,names,vals,4);
-    data_rows(c,wide?x+col+gap:x,wide?y:y+pitch*4+gap,col,pitch,names+4,vals+4,4);
+    int pad=h<90?14:26;
+    int fs=h<74?18:h<100?23:34;
+    label_at(c,x+pad,y+h/2-fs/3,w-2*pad,"HMH OS   0.3.5",0xffffff,fs,1,0);
+    label_at(c,x+pad,y+h/2+fs/2+5,w-2*pad,id,0xf0faff,h<90?12:16,0,0);
+    if(wide && h>=98) {
+        int rw=smaller(255,w/3),rx=x+w-pad-rw,ry=y+h/2-36;
+        tile_fill(c,rx,ry,rw,72,17,0x15234e,0x7182b6);
+        int used=used_percent(n->mem_total_mb,n->mem_free_mb);
+        char amount[20];
+        snprintf(amount,sizeof amount,"%d%%",used);
+        label_at(c,rx+16,ry+23,rw-80,"Memory in use",0xe5edff,14,1,0);
+        label_at(c,rx+rw-70,ry+23,54,amount,0xffffff,18,1,2);
+        usage_track(c,rx+16,ry+45,rw-32,7,used,0x7fead7);
+    }
+    snprintf(render,sizeof render,"%d x %d",disp_preset_w(disp_mode()),disp_preset_h(disp_mode()));
+    fmt_size(disk,sizeof disk,n->data_free_mb);
+    fmt_size(ram,sizeof ram,n->mem_free_mb);
+    const char *keys[]={"Render",s->persistent?"Disk free":"Downloads", "Network"};
+    const char *vals[]={render,disk,n->link_up && n->ip[0]!='-'?n->ip:(zh?"无地址":"No IP")};
+    for(int i=0;i<3;i++) {
+        const Button *b=u->quick+i;
+        int bx=b->x,by=b->y,bw=b->w,bh=b->h;
+        int hot=ui_button_hit(b,s->mx,s->my),big=bw>=145 && bh>=70;
+        int inset=big?15:7;
+        unsigned fill=s->light?0xffffff:0x18264c;
+        if(hot) fill=tint(fill,theme.accent,s->down?119:66);
+        wm_glass(c,bx,by,bw,bh,smaller(18,bh/4),fill,hot?212:175,hot?GLASS_ACTION:GLASS_CARD);
+        int cy=by+bh/3;
+        if(big) category_icon(c,quick_pages[i],bx+inset+11,cy,22);
+        int off=inset+(big?31:0);
+        label_at(c,bx+off,cy,bw-off-17,keys[i],dim(),big?15:12,0,0);
+        line(c,bx+bw-15,cy-4,bx+bw-11,cy,theme.text);
+        line(c,bx+bw-15,cy+4,bx+bw-11,cy,theme.text);
+        label_at(c,bx+inset,by+bh*7/10,bw-2*inset,vals[i],theme.text,bw>=200?22:big?17:13,1,0);
+    }
+    y=u->quick[0].y+u->quick[0].h+gap;
+    int avail=u->card_y+u->card_h-y;
+    const char *names[]={"Kernel","Uptime","Processes","Time","Free memory","Frame limit"};
+    char fr[32];snprintf(fr,sizeof fr,"%d FPS",disp_hz());
+    const char *values[]={n->kernel,up,procs,n->clock,ram,fr};
+    if(wide && avail>=88) {
+        int col=(w-gap)/2,pitch=smaller(57,avail/3);
+        data_rows(c,x,y,col,pitch,names,values,3);
+        data_rows(c,x+col+gap,y,w-col-gap,pitch,names+3,values+3,3);
+    } else {
+        int count=larger(1,smaller(6,avail/24));
+        data_rows(c,x,y,w,smaller(48,avail/count),names,values,count);
+    }
 }
 static void choice(Canvas *c,const Settings *s,int x,int y,int w,int h,int checked,int hover,int pressed,int active)
 {
@@ -344,6 +391,47 @@ static void appearance(Canvas *c,const Ui *u,Settings *s)
         if(i==s->accent_idx) check_mark(c,cx,cy,swatch_ink(ACCENTS[i]));
         if(cy+r+38<u->h-12 && u->swatch_step>=64)
             label_at(c,cx-u->swatch_step/2,cy+r+23,u->swatch_step,ACCENT_NAMES[i],dim(),13,0,1);
+    }
+}
+static void pointer_page(Canvas *c,const Ui *u,const Settings *s)
+{
+    int x=u->content_x,w=u->content_w;
+    DesktopPrefs d=desktop_preferences();
+    int hot=button_index(u->pointer,8,s->mx,s->my);
+    const Button *r=&u->pointer[7];
+    label_at(c,x,r->y+r->h/2,w-102,"Mouse speed",theme.text,16,1,0);
+    choice(c,s,r->x,r->y,r->w,r->h,0,hot==7,hot==7 && s->down,0);
+    label_at(c,r->x,r->y+r->h/2,r->w,"Reset",theme.text,13,1,1);
+    for(int j=0;j<7;j++) {
+        const Button *b=&u->pointer[j];
+        int on=j<5?d.speed==speeds[j]:j==5?d.scale==2:d.reverse;
+        int cy=b->y+b->h/2;
+        choice(c,s,b->x,b->y,b->w,b->h,j<5 && on,j==hot,j==hot && s->down,s->pulse_id==PRESS_INPUT);
+        if(j<5) {
+            char value[16];snprintf(value,sizeof value,"%d%%",speeds[j]);
+            label_at(c,b->x,cy,b->w,value,theme.text,b->w>85?17:13,on,1);
+        } else {
+            label_at(c,x+16,cy,w-90,j==5?"Large cursor":"Reverse scrolling",theme.text,16,0,0);
+            int sx=x+w-63;
+            rect_round(c,sx,cy-11,45,22,11,on?tint(theme.accent,0x006258,50):0x697891);
+            dot(c,sx+(on?33:11),cy,8,0xffffff);
+            if(on) check_mark(c,sx+12,cy,swatch_ink(theme.accent));
+        }
+    }
+    int y=u->pointer[6].y+u->pointer[6].h+12,avail=u->card_y+u->card_h-y;
+    char k[16],p[16];
+    snprintf(k,sizeof k,"%d",gui_keyboards());snprintf(p,sizeof p,"%d",gui_pointers());
+    const char *labels[]={"Keyboards","Pointer devices"};
+    const char *values[]={k,p};
+    if(avail>=47) {
+        int row=smaller(45,(avail>=100?avail-45:avail)/2);
+        data_rows(c,x,y,w,row,labels,values,2);
+        y+=row*2;
+        if(u->card_y+u->card_h-y>=25) {
+            label_at(c,x,y+16,w,"Speed only affects relative mice.",dim(),14,0,0);
+            if(u->card_y+u->card_h-y>=50)
+                label_at(c,x,y+40,w,"F8 enables keyboard mouse controls.",dim(),14,0,0);
+        }
     }
 }
 static void display_page(Canvas *c,const Ui *u,const Settings *s)
@@ -419,12 +507,11 @@ static void storage_page(Canvas *c,const Ui *u,const Settings *s)
         unsigned long a=i?n->mem_free_mb:n->data_free_mb,b=i?n->mem_total_mb:n->data_total_mb;
         char left[48],total[48],info[128];
         int used=used_percent(b,a);
-        fmt_size(left,sizeof left,a);fmt_size(total,sizeof total,b);
-        snprintf(info,sizeof info,"%s / %s    %d%%",left,total,used);
-        label_at(c,x,y+9,w/3,i?"MEMORY":"/data",theme.text,15,1,0);
+        fmt_size(left,sizeof left,b>=a?b-a:0);fmt_size(total,sizeof total,b);
+        snprintf(info,sizeof info,"%s / %s   %d%%",left,total,used);
+        label_at(c,x,y+9,w/3,i?"RAM used":s->persistent?"Disk used":"Downloads",theme.text,15,1,0);
         label_at(c,x+w/3,y+9,w-w/3,info,dim(),14,0,2);
-        rect_round(c,x,y+row-1,w,8,4,edge_color());
-        if(used>0) rect_round(c,x,y+row-1,w*smaller(100,used)/100,8,4,i?0x9676ed:theme.accent);
+        usage_track(c,x,y+row-1,w,8,used,i?0x9676ed:theme.accent);
         y+=2*row;
     }
     char count[24];snprintf(count,sizeof count,"%d",n->nmounts);
@@ -449,12 +536,15 @@ static void about_page(Canvas *c,const Ui *u,const Settings *s)
     int x=u->content_x,y=u->content_y,w=u->content_w;
     int pitch=smaller(50,(u->reboot_btn.y-y-18)/5);
     const char *labels[]={"HMH OS","Kernel","Architecture","Credits","Font"};
-    const char *vals[]={"0.3.4",s->info.kernel,s->info.arch,"HMH OS contributors","Noto Sans SC"};
+    const char *vals[]={"0.3.5",s->info.kernel,s->info.arch,"HMH OS contributors","Noto Sans SC"};
     data_rows(c,x,y,w,pitch,labels,vals,5);
     Button b=u->reboot_btn;
+    if(s->confirm_reboot) b.label=tr("Confirm restart");
     b.hot=ui_button_hit(&b,s->mx,s->my);
     b.pressed=b.hot && s->down;
     ui_button(c,&b);
+    if(s->confirm_reboot && !s->reboot_note)
+        label_at(c,x+156,b.y+18,w-156,"Save your work first.",theme.text,14,1,0);
     if(s->reboot_note) label_at(c,x+154,b.y+18,w-154,"Restarting the system...",theme.danger,14,0,0);
 }
 static void draw(App *a,Canvas *c)
@@ -485,9 +575,17 @@ static void draw(App *a,Canvas *c)
     int shift=(int)roundf((1-progress)*(s->cat>s->row_from?14:-14));
     body.oy+=shift;
     int tall=u->h>=520;
-    label_at(&body,x,y+(u->h<400?17:21),w,CAT_NAMES[s->cat],theme.text,u->h<400?22:30,1,0);
+    int bad=preferences_failed(),stored=s->persistent;
+    int pill=w<365?111:153,cy=y+(u->h<400?17:21),px=x+w-pill;
+    unsigned tone=bad?0xe76c64:stored?0x37dcb8:0xffc36d;
+    unsigned base=s->light?0xf8ffff:0x101c39;
+    tile_fill(&body,px,cy-14,pill,28,14,tint(base,tone,25),tint(base,tone,94));
+    dot(&body,px+14,cy,4,s->light?tint(tone,0x202342,80):tone);
+    label_at(&body,px+24,cy,pill-30,bad?"Save failed":stored?"Saved on disk":"Live session",theme.text,w<365?12:14,1,0);
+    label_at(&body,x,cy,w-pill-6,CAT_NAMES[s->cat],theme.text,u->h<400?22:30,1,0);
     if(tall) label_at(&body,x,y+54,w,CAT_SUBS[s->cat],dim(),15,0,0);
     switch(s->cat) {
+    case CAT_POINTER: pointer_page(&body,u,s);break;
     case CAT_SYSTEM: overview(&body,u,s);break;
     case CAT_DISPLAY: display_page(&body,u,s);break;
     case CAT_APPEARANCE: appearance(&body,u,s);break;

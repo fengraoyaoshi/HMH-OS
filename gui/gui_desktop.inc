@@ -26,7 +26,7 @@ enum DesktopIcon {
     TILE_WEB,
 #endif
     TILE_FILES,
-    TILE_READER, TILE_MANUAL, TILE_SETTINGS, TILE_APPS, TILE_DOWNLOADS, TILE_COUNT
+    TILE_READER, TILE_MANUAL, TILE_SETTINGS, TILE_APPS, TILE_DOWNLOADS, TILE_README, TILE_COUNT
 };
 
 static const DesktopItem g_desk_items[TILE_COUNT] = {
@@ -37,6 +37,7 @@ static const DesktopItem g_desk_items[TILE_COUNT] = {
 #endif
     [TILE_FILES] = { "Files",    "files",    ICON_FOLDER, RGB(240, 200, 90) },
     [TILE_READER] = { "Reader",   "reader",   ICON_APP,    RGB(110, 170, 255) },
+    [TILE_README] = { "readme.txt", "reader", ICON_DOC, RGB(60,178,193), "/usr/share/hmh/readme.txt" },
     [TILE_MANUAL] = { "Manual",   "reader",   ICON_DOC,    RGB(110, 170, 255), "/usr/share/hmh/manual.txt" },
     [TILE_SETTINGS] = { "Settings", "settings", ICON_APP,    RGB(240, 180, 60) },
     [TILE_DOWNLOADS] = { "Downloads", "downloads", ICON_APP, RGB(18,185,150) },
@@ -133,7 +134,7 @@ static int g_desk_last_idx = -1;
 
 static int grid_step(void)
 {
-    int h=(g_screen.h-TASKBAR_H)/3;
+    int h=(g_screen.h-TASKBAR_H-36)/3;
     int w=g_screen.w/(g_screen.w>=760?8:5);
     if(h>w) h=w;
     /* Keep the hover spring within the 112 px tile cache. */
@@ -144,7 +145,7 @@ static void desk_cell(int idx, int *cx, int *cy, int *cw, int *ch)
     int step=grid_step();
     int mid=g_screen.w>=760?g_screen.w*28/100:g_screen.w/2;
     *cw=*ch=step;
-    int columns=4, rows=(N_DESK+columns-1)/columns;
+    int columns=N_DESK==9?3:4, rows=(N_DESK+columns-1)/columns;
     *cx=mid-columns*step/2+(idx%columns)*step;
     *cy=(g_screen.h-TASKBAR_H-rows*step)/2+(idx/columns)*step;
 }
@@ -157,7 +158,7 @@ static void draw_desktop_icons(void)
         [TILE_WEB]="网页",
 #endif
         [TILE_FILES]="文件",
-        [TILE_READER]="阅读", [TILE_MANUAL]="手册", [TILE_SETTINGS]="设置", [TILE_APPS]="应用"
+        [TILE_READER]="阅读", [TILE_README]="readme.txt", [TILE_MANUAL]="手册", [TILE_SETTINGS]="设置", [TILE_APPS]="应用"
     };
     for(int i=0;i<N_DESK;i++){
         int x,y,w,h;

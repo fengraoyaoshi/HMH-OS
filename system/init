@@ -12,6 +12,7 @@ ip link set lo up 2>/dev/null
 if ! /bin/storage >/run/storage.log 2>&1; then
     echo "storage: live session" >>/run/storage.log
     mkdir -p /data/Downloads /data/Documents /data/hmh /data/docs
+    chown 1000:1000 /data/Documents
     cap=$(awk '/^MemAvailable:/ { n=int($2/3072); print (n>512?512:n) }' /proc/meminfo)
     [ "${cap:-0}" -gt 0 ] && mount -t tmpfs -o "size=${cap}m,uid=65534,gid=65534,mode=0755,noexec,nodev,nosuid" tmpfs /data/Downloads
 fi

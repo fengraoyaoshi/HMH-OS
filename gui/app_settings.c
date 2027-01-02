@@ -3,7 +3,7 @@
  *
  *  Two column layout:
  *    left  - category list (System, Appearance, Display, Network, Wi-Fi,
- *            Storage, About, Language)
+ *            Storage, Pointer, About, Language)
  *    right - a card with the selected category's content
  *
  *  The Wi-Fi page scans through the wifi.c bridge and polls it from the
@@ -45,8 +45,7 @@
 /* ---------------------------------------------------------------- */
 /* constants and tables                                              */
 /* ---------------------------------------------------------------- */
-#define CAT_COUNT     8
-#define ACCENT_COUNT  6
+#define CAT_COUNT     9
 #define MOUNT_SHOW    3
 
 #define PAD_X         20          /* outer window padding              */
@@ -69,10 +68,10 @@
 #define WIFI_ROW_H    30          /* network row pitch (normal size)   */
 
 enum { CAT_SYSTEM = 0, CAT_APPEARANCE, CAT_DISPLAY, CAT_NETWORK, CAT_WIFI,
-       CAT_STORAGE, CAT_ABOUT, CAT_LANGUAGE };
+       CAT_STORAGE, CAT_POINTER, CAT_ABOUT, CAT_LANGUAGE };
 
 static const char *CAT_NAMES[CAT_COUNT] = {
-    "System", "Appearance", "Display", "Network", "Wi-Fi", "Storage", "About",
+    "System", "Appearance", "Display", "Network", "Wi-Fi", "Storage", "Pointer", "About",
     "Language"
 };
 
@@ -83,18 +82,14 @@ static const char *CAT_SUBS[CAT_COUNT] = {
     "Interfaces, addressing and name resolution.",
     "Wireless adapter, scan results and connection state.",
     "Mounted filesystems, /data capacity and memory.",
+    "Adjust mouse speed, cursor size and wheel direction.",
     "Version, credits and maintenance.",
     "Interface language for every window and app."
 };
 
-static const unsigned int ACCENTS[ACCENT_COUNT] = {
-    RGB(0, 190, 220),   /* cyan   */
-    RGB(88, 120, 250),  /* blue   */
-    RGB(168, 92, 240),  /* violet */
-    RGB(240, 88, 150),  /* pink   */
-    RGB(248, 160, 48),  /* amber  */
-    RGB(64, 200, 120)   /* green  */
-};
+#define ACCENTS desktop_accents
+static const int speeds[]={50,75,100,150,200};
+static const int quick_pages[]={CAT_DISPLAY,CAT_STORAGE,CAT_NETWORK};
 
 static const char *ACCENT_NAMES[ACCENT_COUNT] = {
     "Cyan", "Blue", "Violet", "Pink", "Amber", "Green"
@@ -109,7 +104,7 @@ static const int HZ_CHOICES[3] = { 60, 90, 120 };
 static const char *HZ_LABELS[3] = { "60 FPS", "90 FPS", "120 FPS" };
 
 /* pending press targets (button press feedback) */
-enum { PRESS_NONE = 0, PRESS_DARK, PRESS_LIGHT, PRESS_REBOOT, PRESS_SWATCH,
+enum { PRESS_NONE = 0, PRESS_INPUT, PRESS_QUICK, PRESS_DARK, PRESS_LIGHT, PRESS_REBOOT, PRESS_SWATCH,
        PRESS_LANG_EN, PRESS_LANG_ZH, PRESS_DISP_PRESET, PRESS_DISP_HZ,
        PRESS_WIFI_SCAN, PRESS_WIFI_DISC, PRESS_WIFI_CONNECT, PRESS_WIFI_SHOW };
 
@@ -165,6 +160,9 @@ typedef struct Settings {
     int down;
     int press_id;
     int press_arg;
+    int persistent;
+    unsigned last_sample,confirm_time;
+    int confirm_reboot;
     int reboot_note;        /* reboot was requested; show feedback      */
     Info info;
 
@@ -204,6 +202,8 @@ typedef struct Ui {
     int card_x, card_y, card_w, card_h;
     int content_x, content_y, content_w;
 
+    Button pointer[8],quick[3];
+    int banner_h;
     Button dark_btn;
     Button light_btn;
     Button reboot_btn;
@@ -260,9 +260,9 @@ static void fmt_uptime(char *buf, size_t n, int seconds)
 static void fmt_size(char *buf, size_t n, unsigned long mb)
 {
     if (mb >= 1024)
-        snprintf(buf, n, "%lu.%lu GB", mb / 1024ul, (mb % 1024ul) * 10ul / 1024ul);
+        snprintf(buf, n, "%lu.%lu GiB", mb / 1024ul, (mb % 1024ul) * 10ul / 1024ul);
     else
-        snprintf(buf, n, "%lu MB", mb);
+        snprintf(buf, n, "%lu MiB", mb);
 }
 
 static int used_percent(unsigned long total, unsigned long free_mb)
@@ -517,7 +517,7 @@ static void collect_storage(Info *n)
 
     {
         struct statvfs vfs;
-        if (statvfs("/data", &vfs) == 0 && vfs.f_blocks > 0 && vfs.f_frsize > 0) {
+        if (statvfs(access("/run/hmh-volume",F_OK)==0?"/data":"/data/Downloads", &vfs) == 0 && vfs.f_blocks > 0 && vfs.f_frsize > 0) {
             unsigned long long total = (unsigned long long)vfs.f_blocks *
                                        (unsigned long long)vfs.f_frsize;
             unsigned long long avail = (unsigned long long)vfs.f_bavail *
@@ -609,13 +609,14 @@ static void collect(App *a)
 #ifdef HMH_HOST
     collect_host(n);
 #else
-    collect_kernel(n);
-    n->procs = count_processes();
-    collect_network(n);
-    collect_storage(n);
+    if(s->cat==CAT_SYSTEM || s->cat==CAT_ABOUT) collect_kernel(n);
+    if(s->cat==CAT_SYSTEM) n->procs=count_processes();
+    if(s->cat==CAT_SYSTEM || s->cat==CAT_NETWORK) collect_network(n);
+    if(s->cat==CAT_SYSTEM || s->cat==CAT_STORAGE) collect_storage(n);
 #endif
 
-    collect_runtime(n);
+    if(s->cat==CAT_SYSTEM) collect_runtime(n);
+    s->last_sample=wm_frame_ms();
 }
 
 /* ---------------------------------------------------------------- */
@@ -661,10 +662,10 @@ static void layout(Ui *u, const Settings *s)
     u->row_y=h<400?48:h<530?68:92;
     u->row_w=side-2*u->row_x;
     u->row_gap=h<400?3:6;
-    u->row_h=(h-u->row_y-pad-7*u->row_gap)/8;
+    u->row_h=(h-u->row_y-pad-(CAT_COUNT-1)*u->row_gap)/CAT_COUNT;
     if(u->row_h>49) u->row_h=49;
     if(u->row_h<18) u->row_h=18;
-    u->quick_y=u->row_y+8*(u->row_h+u->row_gap)+18;
+    u->quick_y=u->row_y+CAT_COUNT*(u->row_h+u->row_gap)+18;
     u->quick_h=h-u->quick_y-pad;
     int inset=w<760?14:w<1000?24:36;
     int width=w-side-2*inset;
@@ -677,6 +678,22 @@ static void layout(Ui *u, const Settings *s)
     u->content_y=pad+(h<400?42:h<520?64:84);
     int avail=h-u->content_y-pad;
     int gap=w<760?10:18;
+    /* The same rectangles drive drawing, hover and release hit tests. */
+    int compact=avail<340,ph=compact?32:avail<480?44:56;
+    int pg=width<520?6:12;
+    int py=u->content_y+(compact?24:38);
+    int px=u->content_x,pw=(width-pg*4)/5;
+    for(int j=0;j<5;j++) set_button(&u->pointer[j],px+j*(pw+pg),py,pw,ph,"");
+    py+=ph+(compact?10:22);
+    for(int j=5;j<7;j++) {
+        set_button(&u->pointer[j],px,py,width,ph,"");
+        py+=ph+(compact?5:10);
+    }
+    set_button(&u->pointer[7],px+width-96,u->content_y,96,compact?21:30,"Reset");
+    u->banner_h=avail<300?52:avail<450?78:avail<580?120:156;
+    int tile=(width-2*pg)/3;
+    for(int j=0;j<3;j++) set_button(&u->quick[j],px+j*(tile+pg),
+        u->content_y+u->banner_h+pg,tile,avail<300?52:avail<460?74:104,"");
     bw=(width-gap)/2;
     u->lang_w=bw; u->lang_h=avail<280?96:148;
     u->lang_x[0]=u->content_x; u->lang_x[1]=u->content_x+bw+gap;
@@ -928,10 +945,18 @@ static int wifi_row_hit(const Ui *u, const Settings *s, int x, int y)
     return idx;
 }
 
+static int button_index(const Button *items,int count,int x,int y)
+{
+    for(int i=0;i<count;i++) if(ui_button_hit(items+i,x,y)) return i;
+    return -1;
+}
+
 static int release_hit(const Ui *u, const Settings *s, int x, int y, int id,
                        int arg)
 {
     switch (id) {
+    case PRESS_INPUT: return button_index(u->pointer,8,x,y)==arg;
+    case PRESS_QUICK: return button_index(u->quick,3,x,y)==arg;
     case PRESS_DARK:   return ui_button_hit(&u->dark_btn, x, y);
     case PRESS_LIGHT:  return ui_button_hit(&u->light_btn, x, y);
     case PRESS_REBOOT: return ui_button_hit(&u->reboot_btn, x, y);
@@ -1376,10 +1401,24 @@ static int detect_accent(void)
 
 static void apply_theme(Settings *s)
 {
-    if (s->light) theme_light();
-    else theme_dark();
-    theme_accent(ACCENTS[s->accent_idx]);
-    wm_invalidate();
+    DesktopPrefs d=desktop_preferences();
+    d.light=s->light;
+    d.accent=s->accent_idx;
+    desktop_apply(d);
+}
+
+static void change_input(Settings *s,int id)
+{
+    DesktopPrefs d=desktop_preferences();
+    if((unsigned)id<5) d.speed=speeds[id];
+    else if(id==5) d.scale=3-d.scale;
+    else if(id==6) d.reverse=!d.reverse;
+    else if(id==7) { d.speed=100; d.scale=1; d.reverse=0; }
+    else return;
+    s->pulsing=1;
+    s->pulse_id=PRESS_INPUT;
+    s->picked=wm_frame_ms();
+    desktop_apply(d);
 }
 
 /* switch the UI language, persist it, then repaint the whole desktop:
@@ -1743,6 +1782,7 @@ static void select_category(App *a, int cat)
     s->sliding=1;
     s->transition=now;
     s->cat = cat;
+    s->confirm_reboot=0;
     s->press_id = PRESS_NONE;
     collect(a);
     /* look for networks the first time the page is opened */
@@ -1795,6 +1835,8 @@ static void activate(App *a, int id, int arg)
         s->picked=wm_frame_ms();
     }
     switch (id) {
+    case PRESS_INPUT: change_input(s,arg); break;
+    case PRESS_QUICK: if((unsigned)arg<3) select_category(a,quick_pages[arg]); break;
     case PRESS_DARK:
         if (s->light) {
             s->light = 0;
@@ -1843,7 +1885,8 @@ static void activate(App *a, int id, int arg)
         }
         break;
     case PRESS_REBOOT:
-        do_reboot(s);
+        if(s->confirm_reboot && wm_frame_ms()-s->confirm_time<5000) do_reboot(s);
+        else { s->confirm_reboot=1; s->confirm_time=wm_frame_ms(); wm_invalidate(); }
         break;
     default:
         break;
@@ -1857,6 +1900,25 @@ static void handle_key(App *a, const Event *e)
 {
     Settings *s = (Settings *)a->state;
     int cat = s->cat;
+
+    if(s->confirm_reboot && e->key==K_ESC) {
+        s->confirm_reboot=0; wm_invalidate(); return;
+    }
+    if(!(cat==CAT_WIFI && s->pass_focus) && (e->key=='p' || e->key=='P')) {
+        select_category(a,CAT_POINTER); return;
+    }
+    if(cat==CAT_POINTER) {
+        if(e->key==K_LEFT || e->key==K_RIGHT) {
+            int i=0;
+            while(i<4 && speeds[i]!=desktop_preferences().speed) i++;
+            i+=e->key==K_LEFT?-1:1;
+            if((unsigned)i<5) change_input(s,i);
+            return;
+        }
+        if(e->key=='c' || e->key=='C') { change_input(s,5); return; }
+        if(e->key=='r' || e->key=='R') { change_input(s,6); return; }
+        if(e->key=='0') { change_input(s,7); return; }
+    }
 
     /* On the Language page 1 / 2, Left / Right and Enter control the
        language choice; the category list keeps Up / Down and Home / End. */
@@ -1886,7 +1948,7 @@ static void handle_key(App *a, const Event *e)
             cat++;
             break;
         default:
-            if (e->key >= '1' && e->key <= '8') cat = e->key - '1';
+            if (e->key >= '1' && e->key <= '9') cat = e->key - '1';
             break;
         }
         select_category(a, cat);
@@ -1934,7 +1996,7 @@ static void handle_key(App *a, const Event *e)
             cat++;
             break;
         default:
-            if (e->key >= '7' && e->key <= '8') cat = e->key - '1';
+            if (e->key >= '7' && e->key <= '9') cat = e->key - '1';
             break;
         }
         select_category(a, cat);
@@ -2012,7 +2074,7 @@ static void handle_key(App *a, const Event *e)
             cat = CAT_COUNT - 1;
             break;
         default:
-            if (e->key >= '1' && e->key <= '8') cat = e->key - '1';
+            if (e->key >= '1' && e->key <= '9') cat = e->key - '1';
             break;
         }
         select_category(a, cat);
@@ -2047,7 +2109,7 @@ static void handle_key(App *a, const Event *e)
         cat = CAT_LANGUAGE;
         break;
     default:
-        if (e->key >= '1' && e->key <= '8') cat = e->key - '1';
+        if (e->key >= '1' && e->key <= '9') cat = e->key - '1';
         break;
     }
     select_category(a, cat);
@@ -2128,7 +2190,11 @@ static void event(App *a, const Event *e)
                 select_category(a, row);
                 break;
             }
-            if (s->cat == CAT_APPEARANCE) {
+            if(s->cat==CAT_POINTER || s->cat==CAT_SYSTEM) {
+                int input=s->cat==CAT_POINTER;
+                int j=input?button_index(u.pointer,8,e->x,e->y):button_index(u.quick,3,e->x,e->y);
+                if(j>=0) {s->press_id=input?PRESS_INPUT:PRESS_QUICK;s->press_arg=j;}
+            } else if (s->cat == CAT_APPEARANCE) {
                 if (ui_button_hit(&u.dark_btn, e->x, e->y)) {
                     s->press_id = PRESS_DARK;
                 } else if (ui_button_hit(&u.light_btn, e->x, e->y)) {
@@ -2208,6 +2274,9 @@ static int init(App *a)
         if (!s) return 1;
         a->state = s;
         s->cat = CAT_SYSTEM;
+#ifndef HMH_HOST
+        s->persistent=access("/run/hmh-volume",F_OK)==0;
+#endif
         s->light = detect_light();
         s->accent_idx = detect_accent();
         s->mx = -1;
@@ -2226,16 +2295,22 @@ static int init(App *a)
 static void tick(App *a, unsigned now_ms)
 {
     Settings *s = (Settings *)a->state;
-    int old;
-
-    if (!s) return;
-    old = s->info.uptime;
-    if(s->cat==CAT_SYSTEM || s->cat==CAT_ABOUT) collect_runtime(&s->info);
-    if ((s->cat==CAT_SYSTEM || s->cat==CAT_ABOUT) && s->info.uptime!=old)
+    if(!s) return;
+    if(s->confirm_reboot && now_ms-s->confirm_time>=5000) {
+        s->confirm_reboot=0;
         wm_invalidate();
-
-    /* non-blocking Wi-Fi: poll the scan result and the link state */
-    wifi_poll(a, now_ms);
+    }
+    /* Sample only the page being viewed. Changes in unshown clock fields
+     * must not cause the network and disk pages to repaint. */
+    if((s->cat==CAT_SYSTEM || s->cat==CAT_STORAGE || s->cat==CAT_NETWORK) &&
+       now_ms-s->last_sample>=2000) {
+        Info before=s->info;
+        collect(a);
+        s->last_sample=now_ms;
+        if(memcmp(&before,&s->info,sizeof before)) wm_invalidate();
+    }
+    if(s->cat==CAT_WIFI || s->scan_pending || s->link_state==WIFI_LINK_CONNECTING)
+        wifi_poll(a,now_ms);
 }
 
 static void close_app(App *a)

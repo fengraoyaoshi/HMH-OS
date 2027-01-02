@@ -366,6 +366,13 @@ static unsigned symbol_color(int id,float x,float y,unsigned base)
             return white;
         }
         break;
+    case TILE_README:
+        if(box_dist(x,y,22,30,5)<0) {
+            if(x>4 && y<-13 && x-y>31) return 0x94e8ec;
+            if(ax<14 && (fabsf(y+9)<2 || fabsf(y)<2 || fabsf(y-9)<2 || (x<5 && fabsf(y-18)<2))) return 0x087491;
+            return white;
+        }
+        break;
     case TILE_MANUAL: /* manual */
         if(box_dist(x,y,24,31,5)<0) {
             if(y<-10 && x>4 && x<16 && y<-10-fabsf(x-10)*.7f) return 0xff7392;
@@ -430,7 +437,7 @@ static void tile(int id,int x,int y,int s,int slot)
         [TILE_WEB]={0x59d5ff,0x184de6},
 #endif
         [TILE_FILES]={0x77eaff,0x1780f8},
-        [TILE_READER]={0xffcc63,0xfe651f}, [TILE_MANUAL]={0xcd94ff,0x7030db},
+        [TILE_READER]={0xffcc63,0xfe651f}, [TILE_README]={0x54e7d3,0x006d92}, [TILE_MANUAL]={0xcd94ff,0x7030db},
         [TILE_SETTINGS]={0xb3c6de,0x40546e}, [TILE_APPS]={0x8291ff,0x4331cd},
         [TILE_DOWNLOADS]={0x4ee5bf,0x007f9d}
     };
